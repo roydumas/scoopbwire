@@ -1,0 +1,14 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createApp } from '../server.js';
+const dir=mkdtempSync(path.join(tmpdir(),'scoopb-'));const file=path.join(dir,'test.sqlite3');const db=new DatabaseSync(file);
+db.exec(`CREATE TABLE publishers(id INTEGER PRIMARY KEY,name TEXT); CREATE TABLE articles(id INTEGER PRIMARY KEY,publisher_id INTEGER,title TEXT,excerpt TEXT,published_utc TEXT,image_urls TEXT,content_text TEXT,source_url TEXT); CREATE TABLE article_sports(article_id INTEGER,sport TEXT); CREATE TABLE article_teams(article_id INTEGER,sport TEXT,team TEXT); INSERT INTO publishers VALUES(1,'Scoop B');`);
+const insert=db.prepare('INSERT INTO articles VALUES(?,?,?,?,?,?,?,?)');for(let i=1;i<=25;i++)insert.run(i,1,i===1?'Nets <test>':'Story '+i,'Excerpt','2026-12-28T12:00:00','[]','body <script>alert(1)</script>','https://scoopb.com/story/');db.exec("INSERT INTO article_sports VALUES(1,'NBA'); INSERT INTO article_teams VALUES(1,'NBA','Brooklyn Nets');");db.close();
+const server=createApp(file);await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;after(()=>{server.close();rmSync(dir,{recursive:true,force:true})});
+test('feed pages and filters imported records',async()=>{let r=await fetch(base+'/?sport=NBA&team=Brooklyn+Nets');let text=await r.text();assert.equal(r.status,200);assert.match(text,/1 stories/);assert.match(text,/Nets &lt;test&gt;/);assert.doesNotMatch(text,/Story 25/);r=await fetch(base+'/?page=2');text=await r.text();assert.match(text,/Page 2/);assert.match(text,/Previous/)});
+test('detail pages escape article text and reject unknown ids',async()=>{let r=await fetch(base+'/article/1');let text=await r.text();assert.match(text,/&lt;script&gt;/);assert.doesNotMatch(text,/<script>/);assert.equal((await fetch(base+'/article/999')).status,404)});
+test('search input is parameterized and rendered safely',async()=>{let r=await fetch(base+'/?q=%3Ctest%3E');let text=await r.text();assert.match(text,/1 stories/);assert.doesNotMatch(text,/<test>/)});
