@@ -3,6 +3,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { createLocalPublisherHandler } from './publisher-local.js';
+import { importPublisherFeeds } from './publisher-feed-worker.js';
+import Stripe from 'stripe';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dbPath = process.env.SCOOP_DB_PATH || path.join(root, 'data', 'scoopb_articles.sqlite3');
@@ -21,16 +24,17 @@ const videos = [
 const videoSection = () => `<section class="videos" aria-labelledby="videos-title"><div class="videos-heading"><div><p class="eyebrow">Watch Scoop B</p><h2 id="videos-title">Videos</h2></div><a href="https://www.youtube.com/c/ScoopBTV" target="_blank" rel="noopener noreferrer">More videos</a></div><div class="video-layout"><div class="video-main"><iframe id="video-player" src="https://www.youtube-nocookie.com/embed/${videos[0].id}" title="${escape(videos[0].title)}" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe><p id="video-title">${escape(videos[0].title)}</p></div><div class="video-list" aria-label="Scoop B video playlist">${videos.map((v,i)=>`<a class="video-choice ${i===0?'selected':''}" href="https://www.youtube.com/watch?v=${v.id}" data-video-id="${v.id}" data-video-title="${escape(v.title)}" ${i===0?'aria-current="true"':''}><img src="https://i.ytimg.com/vi/${v.id}/mqdefault.jpg" alt="" loading="lazy"><span>${escape(v.title)}</span></a>`).join('')}</div></div></section>`;
 const socials = [ ['Instagram','https://www.instagram.com/scoopb'], ['X','https://twitter.com/scoopb'], ['Facebook','https://www.facebook.com/ScoopB/'], ['YouTube','https://www.youtube.com/c/ScoopBTV'], ['TikTok','https://www.tiktok.com/@scoop_b'], ['LinkedIn','https://www.linkedin.com/in/scoopb'] ];
 const socialLinks = socials.map(([name,url]) => `<a href="${url}" target="_blank" rel="noopener noreferrer" aria-label="Scoop B on ${name}">${name}</a>`).join('');
-const shell = (body,title='Latest Sports News') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)} | Scoop B Wire</title><link rel="stylesheet" href="/style.css"><script src="/feed.js" defer></script></head><body><header><div class="top"><a class="logo" href="/">SCOOP <b>B</b> <span>WIRE</span></a><p>SPORTS. CULTURE. CONVERSATION.</p></div></header>${body}<footer><div class="socials"><span>Follow Scoop B</span>${socialLinks}</div><p>Scoop B Wire · Reporting from Scoop B and contributing publishers</p></footer></body></html>`;
+const shell = (body,title='Latest Sports News') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)} | Scoop B Wire</title><link rel="stylesheet" href="/style.css"><script src="/feed.js" defer></script></head><body><header><div class="top"><a class="logo" href="/">SCOOP <b>B</b> <span>WIRE</span></a><p>SPORTS. CULTURE. CONVERSATION.</p></div></header>${body}<footer>${process.env.PUBLISHER_PREVIEW==='1'?'<p><a class="source" href="/publisher">Publisher account</a></p>':''}<div class="socials"><span>Follow Scoop B</span>${socialLinks}</div><p>Scoop B Wire · Reporting from Scoop B and contributing publishers</p></footer></body></html>`;
 const send = (res,status,body,type='text/html; charset=utf-8') => {res.writeHead(status,{'Content-Type':type,'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; img-src 'self' https:; style-src 'self'; frame-src https://www.youtube-nocookie.com; base-uri 'none'; frame-ancestors 'none'"});res.end(body)};
 
-export function createApp(databasePath=dbPath) {
+export function createApp(databasePath=dbPath, {publisherHandler=null}={}) {
  if (!existsSync(databasePath)) throw new Error(`Article database not found at ${databasePath}. See README for setup.`);
  const db=new DatabaseSync(databasePath,{readOnly:true});
  const sports=db.prepare('SELECT sport, COUNT(*) AS count FROM article_sports GROUP BY sport ORDER BY sport').all();
  const teams=db.prepare('SELECT sport,team,COUNT(*) AS count FROM article_teams GROUP BY sport,team ORDER BY team').all();
  const sportsMap=new Set(sports.map(x=>x.sport));
- return createServer((req,res)=>{try {
+ return createServer(async (req,res)=>{try {
+  if(publisherHandler && await publisherHandler(req,res)) return;
   const u=new URL(req.url,'http://localhost');
   if(u.pathname==='/style.css') return send(res,200,readFileSync(path.join(root,'public','style.css')),'text/css; charset=utf-8');
   if(u.pathname==='/feed.js') return send(res,200,readFileSync(path.join(root,'public','feed.js')),'text/javascript; charset=utf-8');
@@ -68,4 +72,17 @@ export function createApp(databasePath=dbPath) {
   return send(res,200,shell(body,header));
  } catch(err){console.error(err);return send(res,500,shell('<main><h1>Something went wrong</h1><p>Please try again.</p></main>'))}});
 }
-if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {let port=Number(process.env.PORT||3000);createApp().listen(port,()=>console.log(`Scoop B Wire running at http://localhost:${port}`));}
+if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+ let port=Number(process.env.PORT||3000),publisherHandler=null,publisherTimer=null,working=false;
+ if(process.env.PUBLISHER_PREVIEW==='1') {
+  const stripeSecret=process.env.STRIPE_TEST_SECRET_KEY,webhookSecret=process.env.STRIPE_TEST_WEBHOOK_SECRET;
+  if(!/^sk_test_/.test(stripeSecret||'')||!webhookSecret)throw Error('Publisher preview requires STRIPE_TEST_SECRET_KEY and STRIPE_TEST_WEBHOOK_SECRET');
+  const databasePath=process.env.PUBLISHER_DB_PATH||path.join(root,'data','publishers.sqlite3');
+  const baseUrl=`http://127.0.0.1:${port}`;
+  publisherHandler=createLocalPublisherHandler({databasePath,stripeSecret,webhookSecret,baseUrl});
+  const stripe=new Stripe(stripeSecret);
+  const poll=async()=>{if(working)return;working=true;try{await importPublisherFeeds(databasePath,{isSubscriptionActive:async account=>{if(!account.stripe_subscription_id)return false;const sub=await stripe.subscriptions.retrieve(account.stripe_subscription_id);return sub.livemode===false&&sub.status==='active'&&sub.customer===account.stripe_customer_id}})}catch(err){console.error('Publisher feed poll failed:',err.message)}finally{working=false}};
+  void poll();publisherTimer=setInterval(poll,15*60*1000);publisherTimer.unref();
+ }
+ const server=createApp(dbPath,{publisherHandler});server.on('close',()=>{if(publisherTimer)clearInterval(publisherTimer)});server.listen(port,process.env.PUBLISHER_PREVIEW==='1'?'127.0.0.1':undefined,()=>console.log(`Scoop B Wire running at http://127.0.0.1:${port}`));
+}

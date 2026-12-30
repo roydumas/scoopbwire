@@ -1,1 +1,1 @@
-{"name":"scoopbwire","version":"0.1.0","private":true,"type":"module","engines":{"node":">=22.13"},"scripts":{"start":"node server.js","test":"node --test"},"dependencies":{"stripe":"^23.4.0"}}
+{"name":"scoopbwire","version":"0.1.0","private":true,"type":"module","engines":{"node":">=22.13"},"scripts":{"start":"node server.js","test":"node --test"},"dependencies":{"ipaddr.js":"^2.5.0","rss-parser":"^3.13.0","stripe":"^23.4.0"}}
