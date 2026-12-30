@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createApp } from '../server.js';
 const dir=mkdtempSync(path.join(tmpdir(),'scoopb-'));const file=path.join(dir,'test.sqlite3');const db=new DatabaseSync(file);
 db.exec(`CREATE TABLE publishers(id INTEGER PRIMARY KEY,name TEXT); CREATE TABLE articles(id INTEGER PRIMARY KEY,publisher_id INTEGER,title TEXT,excerpt TEXT,published_utc TEXT,image_urls TEXT,content_text TEXT,source_url TEXT); CREATE TABLE article_sports(article_id INTEGER,sport TEXT); CREATE TABLE article_teams(article_id INTEGER,sport TEXT,team TEXT); INSERT INTO publishers VALUES(1,'Scoop B');`);
-const insert=db.prepare('INSERT INTO articles VALUES(?,?,?,?,?,?,?,?)');for(let i=1;i<=25;i++)insert.run(i,1,i===1?'Nets <test>':'Story '+i,'Excerpt','2026-12-28T12:00:00','[]','body <script>alert(1)</script>','https://scoopb.com/story/');db.exec("INSERT INTO article_sports VALUES(1,'NBA'); INSERT INTO article_teams VALUES(1,'NBA','Brooklyn Nets'); INSERT INTO article_sports VALUES(2,'NFL'); INSERT INTO article_teams VALUES(2,'NFL','Carolina Panthers');");db.close();
+const insert=db.prepare('INSERT INTO articles VALUES(?,?,?,?,?,?,?,?)');for(let i=1;i<=45;i++)insert.run(i,1,i===1?'Nets <test>':'Story '+i,'Excerpt','2026-12-28T12:00:00','[]','body <script>alert(1)</script>','https://scoopb.com/story/');db.exec("INSERT INTO article_sports VALUES(1,'NBA'); INSERT INTO article_teams VALUES(1,'NBA','Brooklyn Nets'); INSERT INTO article_sports VALUES(2,'NFL'); INSERT INTO article_teams VALUES(2,'NFL','Carolina Panthers');");db.close();
 const server=createApp(file);await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;after(()=>{server.close();rmSync(dir,{recursive:true,force:true})});
 test('feed pages and filters imported records',async()=>{let r=await fetch(base+'/?sport=NBA&team=Brooklyn+Nets');let text=await r.text();assert.equal(r.status,200);assert.match(text,/1 stories/);assert.match(text,/Nets &lt;test&gt;/);assert.doesNotMatch(text,/Story 25/);r=await fetch(base+'/?page=2');text=await r.text();assert.match(text,/Page 2/);assert.match(text,/Previous/)});
 test('detail pages escape article text and reject unknown ids',async()=>{let r=await fetch(base+'/article/1');let text=await r.text();assert.match(text,/&lt;script&gt;/);assert.doesNotMatch(text,/<script>/);assert.equal((await fetch(base+'/article/999')).status,404)});
@@ -15,18 +15,28 @@ test('search input is parameterized and rendered safely',async()=>{let r=await f
 
 test('latest matching story is the hero, without duplicating it in the feed',async()=>{
  let text=await (await fetch(base+'/')).text();
- assert.match(text,/<section class="hero"[^>]*data-article-id="25"/);
- assert.doesNotMatch(text,/<article class="story" data-article-id="25"/);
+ assert.match(text,/<section class="hero"[^>]*data-article-id="45"/);
+ assert.doesNotMatch(text,/<article class="story" data-article-id="45"/);
  assert.match(text,/href="\/\?page=2"/);
  text=await (await fetch(base+'/?sport=NBA&team=Brooklyn+Nets')).text();
  assert.match(text,/<section class="hero"[^>]*data-article-id="1"/);
  assert.match(text,/data-sport="NFL" value="Carolina Panthers"/);
  text=await (await fetch(base+'/?page=2')).text();
  assert.doesNotMatch(text,/<section class="hero"/);
- assert.match(text,/<article class="story" data-article-id="5"/);
+ assert.match(text,/<article class="story" data-article-id="25"/);
 });
 test('social links and progressive feed script are available',async()=>{
  const text=await (await fetch(base+'/')).text();
  for(const url of ['https://www.instagram.com/scoopb','https://twitter.com/scoopb','https://www.facebook.com/ScoopB/','https://www.youtube.com/c/ScoopBTV','https://www.tiktok.com/@scoop_b','https://www.linkedin.com/in/scoopb']) assert.ok(text.includes(url));
  const js=await fetch(base+'/feed.js');assert.equal(js.status,200);assert.match(js.headers.get('content-type'),/javascript/);
+});
+
+test('latest feed stops at 30 including hero while archive keeps older stories',async()=>{
+ let a=await (await fetch(base+'/')).text();let b=await (await fetch(base+'/?page=2')).text();
+ assert.equal((a.match(/class="story"/g)||[]).length,19);assert.equal((b.match(/class="story"/g)||[]).length,10);
+ assert.doesNotMatch(b,/class="next-page"/);assert.match(b,/view=archive/);
+ let archive=await (await fetch(base+'/?view=archive&page=2')).text();assert.equal((archive.match(/class="story"/g)||[]).length,20);assert.match(archive,/view=archive&amp;page=3/);
+});
+test('home page embeds the Scoop B playlist with a restricted frame policy',async()=>{
+ const r=await fetch(base+'/');const text=await r.text();assert.match(text,/youtube-nocookie.com\/embed\/OgR_cL66vyU/);assert.equal((text.match(/class="video-choice /g)||[]).length,4);assert.match(r.headers.get('content-security-policy'),/frame-src https:\/\/www.youtube-nocookie.com/);
 });

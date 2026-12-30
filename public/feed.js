@@ -15,10 +15,26 @@
     updateTeams();
   }
 
+  const player = document.querySelector('#video-player');
+  const videoTitle = document.querySelector('#video-title');
+  const videoChoices = document.querySelectorAll('.video-choice');
+  for (const choice of videoChoices) {
+    choice.addEventListener('click', event => {
+      if (!player || !/^[A-Za-z0-9_-]{11}$/.test(choice.dataset.videoId)) return;
+      event.preventDefault();
+      player.src = `https://www.youtube-nocookie.com/embed/${choice.dataset.videoId}`;
+      player.title = choice.dataset.videoTitle;
+      if (videoTitle) videoTitle.textContent = choice.dataset.videoTitle;
+      for (const item of videoChoices) { item.classList.remove('selected'); item.removeAttribute('aria-current'); }
+      choice.classList.add('selected');
+      choice.setAttribute('aria-current', 'true');
+    });
+  }
+
   const feed = document.querySelector('.feed');
   const pagination = document.querySelector('.pagination');
   let next = pagination?.querySelector('.next-page');
-  if (!feed || !next || !('IntersectionObserver' in window)) return;
+  if (!feed || feed.dataset?.scroll === 'off' || !next || !('IntersectionObserver' in window)) return;
 
   const status = pagination.querySelector('.load-status');
   const seen = new Set([...document.querySelectorAll('[data-article-id]')].map(el => el.dataset.articleId));
@@ -46,7 +62,7 @@
         observer.disconnect();
         next.remove();
         next = null;
-        status.textContent = 'You have reached the end of the feed.';
+        status.textContent = 'You have reached the end of this feed.';
       }
     } catch {
       observer.disconnect();
