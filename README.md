@@ -17,3 +17,9 @@ The importer in `scripts/import_scoop.py` reads Scoop B's public WordPress API a
 Sports/team tags use exact names and keywords in title/excerpt and are provisional: many articles have no team or sport tag. Source category, tag, author, and featured-media IDs are preserved, but not resolved to names or media URLs. Article images use URLs found in the source content; the images are not copied. Article bodies are presented as escaped plain text, not raw WordPress HTML. This prevents embedded markup from executing but currently loses paragraph formatting. Confirm content and media syndication rights and establish publisher-specific policies before going live.
 
 This is an early site foundation. No authentication, paywall, automatic sync, editorial tag management, or production deployment is included.
+
+## Publisher subscription foundation (development only)
+
+`publisher-service.js` is a standalone, test-mode-only service for a separate publisher database. It can store a publisher name, HTTPS avatar URL, social URLs and up to ten HTTPS feed URLs, and prepare Stripe Checkout for a $19.99 USD monthly subscription. Its webhook method verifies Stripe's signature and retrieves the subscription from Stripe before recording its current status. `npm test` exercises this using a mocked Stripe client.
+
+This service is **not wired to the website**. It does not implement publisher authentication, profile pages, an image upload, automatic feed retrieval, a review queue, Stripe webhook routing, duplicate checkout prevention, or complete subscription management. The URL validation here is not sufficient for fetching publisher feeds: a future worker must prevent SSRF, validate every redirect and DNS resolution, restrict payload size and fetch time, and enforce editorial review. Do not enable the service on a public site until these pieces have been implemented and tested. No real payment or Stripe account is configured by these changes.

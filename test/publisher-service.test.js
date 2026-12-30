@@ -1,0 +1,13 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createPublisherService} from '../publisher-service.js';
+
+function fixture() {
+ let request;let event;let subscription;
+ const stripeClient={customers:{create:async()=>({id:'cus_test'})},checkout:{sessions:{create:async x=>(request=x,{url:'https://checkout.stripe.com/test'})}},webhooks:{constructEvent:(body,signature)=>{if(signature!=='valid')throw Error('bad signature');return event}},subscriptions:{retrieve:async()=>subscription}};
+ const service=createPublisherService({databasePath:':memory:',baseUrl:'http://localhost:3000',stripeClient,webhookSecret:'whsec_test'});
+ return {service,get request(){return request},set event(v){event=v},get subscription(){return subscription},set subscription(v){subscription=v}};
+}
+test('publisher profiles validate and persist socials and feeds',()=>{const {service:s}=fixture();s.createAccount('sub-1');s.updateProfile('sub-1',{displayName:'Publisher',avatarUrl:'https://example.com/icon.png',socials:{instagram:'https://instagram.com/example'},feeds:['https://example.com/feed/','https://example.com/feed/']});let a=s.getAccount('sub-1');assert.equal(a.display_name,'Publisher');assert.deepEqual(JSON.parse(a.feeds_json),['https://example.com/feed/']);assert.throws(()=>s.updateProfile('sub-1',{displayName:'X',socials:{},feeds:['http://localhost/feed']}));s.close()});
+test('test checkout is a 19.99 USD monthly subscription',async()=>{const f=fixture();f.service.createAccount('sub-1');await f.service.createCheckout('sub-1');const item=f.request.line_items[0].price_data;assert.equal(item.unit_amount,1999);assert.equal(item.currency,'usd');assert.equal(item.recurring.interval,'month');assert.equal(f.request.subscription_data.metadata.publisher_id,'1');f.service.close()});
+test('only verified test-mode subscription events change access',async()=>{const f=fixture();f.service.createAccount('sub-1');await f.service.createCheckout('sub-1');f.event={livemode:false,type:'customer.subscription.updated',data:{object:{id:'sub_test'}}};f.subscription={id:'sub_test',livemode:false,status:'active',customer:'cus_test',metadata:{publisher_id:'1'}};await assert.rejects(f.service.handleWebhook(Buffer.from('{}'),'bad'));assert.equal(f.service.getAccount('sub-1').subscription_status,'inactive');assert.equal(await f.service.handleWebhook(Buffer.from('{}'),'valid'),true);assert.equal(f.service.getAccount('sub-1').subscription_status,'active');f.subscription.status='canceled';await f.service.handleWebhook(Buffer.from('{}'),'valid');assert.equal(f.service.getAccount('sub-1').subscription_status,'canceled');f.service.close()});
