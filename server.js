@@ -1,0 +1,71 @@
+import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const dbPath = process.env.SCOOP_DB_PATH || path.join(root, 'data', 'scoopb_articles.sqlite3');
+const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const qp = entries => new URLSearchParams(Object.entries(entries).filter(([,v])=>v!=='' && v!==undefined)).toString();
+const link = entries => '/?'+qp(entries);
+const validURL = value => { try { const u = new URL(value); return u.protocol === 'https:' ? u.href : ''; } catch { return ''; } };
+const cleanDate = value => { const d=new Date(value.endsWith('Z')?value:value+'Z'); return Number.isNaN(d.valueOf())?'':new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'America/New_York'}).format(d); };
+const imageOf = raw => {try {return (JSON.parse(raw||'[]').map(validURL).find(Boolean))||''}catch{return ''}};
+const videos = [
+ { id:'OgR_cL66vyU', title:'AEW’s Mark Henry Weighs In On 2021 Tokyo Olympics' },
+ { id:'cVQ8U46rMCI', title:'Zach LaVine Makes Crazy Analogy Bulls Teammate Coby White Responds with Ryan Arcidiacono' },
+ { id:'9MW8pC51s5U', title:'Gary Payton Discusses Kobe Bryant Hall of Fame, NBA Jam, Michael Jordan and Sonics' },
+ { id:'aQTw0fz9npE', title:'Suns, Bucks NBA Finals Reaction with Quentin Richardson and Craig Coshun' }
+];
+const videoSection = () => `<section class="videos" aria-labelledby="videos-title"><div class="videos-heading"><div><p class="eyebrow">Watch Scoop B</p><h2 id="videos-title">Videos</h2></div><a href="https://www.youtube.com/c/ScoopBTV" target="_blank" rel="noopener noreferrer">More videos</a></div><div class="video-layout"><div class="video-main"><iframe id="video-player" src="https://www.youtube-nocookie.com/embed/${videos[0].id}" title="${escape(videos[0].title)}" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe><p id="video-title">${escape(videos[0].title)}</p></div><div class="video-list" aria-label="Scoop B video playlist">${videos.map((v,i)=>`<a class="video-choice ${i===0?'selected':''}" href="https://www.youtube.com/watch?v=${v.id}" data-video-id="${v.id}" data-video-title="${escape(v.title)}" ${i===0?'aria-current="true"':''}><img src="https://i.ytimg.com/vi/${v.id}/mqdefault.jpg" alt="" loading="lazy"><span>${escape(v.title)}</span></a>`).join('')}</div></div></section>`;
+const socials = [ ['Instagram','https://www.instagram.com/scoopb'], ['X','https://twitter.com/scoopb'], ['Facebook','https://www.facebook.com/ScoopB/'], ['YouTube','https://www.youtube.com/c/ScoopBTV'], ['TikTok','https://www.tiktok.com/@scoop_b'], ['LinkedIn','https://www.linkedin.com/in/scoopb'] ];
+const socialLinks = socials.map(([name,url]) => `<a href="${url}" target="_blank" rel="noopener noreferrer" aria-label="Scoop B on ${name}">${name}</a>`).join('');
+const shell = (body,title='Latest Sports News') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)} | Scoop B Wire</title><link rel="stylesheet" href="/style.css"><script src="/feed.js" defer></script></head><body><header><div class="top"><a class="logo" href="/">SCOOP <b>B</b> <span>WIRE</span></a><p>SPORTS. CULTURE. CONVERSATION.</p></div></header>${body}<footer><div class="socials"><span>Follow Scoop B</span>${socialLinks}</div><p>Scoop B Wire · Reporting from Scoop B and contributing publishers</p></footer></body></html>`;
+const send = (res,status,body,type='text/html; charset=utf-8') => {res.writeHead(status,{'Content-Type':type,'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; img-src 'self' https:; style-src 'self'; frame-src https://www.youtube-nocookie.com; base-uri 'none'; frame-ancestors 'none'"});res.end(body)};
+
+export function createApp(databasePath=dbPath) {
+ if (!existsSync(databasePath)) throw new Error(`Article database not found at ${databasePath}. See README for setup.`);
+ const db=new DatabaseSync(databasePath,{readOnly:true});
+ const sports=db.prepare('SELECT sport, COUNT(*) AS count FROM article_sports GROUP BY sport ORDER BY sport').all();
+ const teams=db.prepare('SELECT sport,team,COUNT(*) AS count FROM article_teams GROUP BY sport,team ORDER BY team').all();
+ const sportsMap=new Set(sports.map(x=>x.sport));
+ return createServer((req,res)=>{try {
+  const u=new URL(req.url,'http://localhost');
+  if(u.pathname==='/style.css') return send(res,200,readFileSync(path.join(root,'public','style.css')),'text/css; charset=utf-8');
+  if(u.pathname==='/feed.js') return send(res,200,readFileSync(path.join(root,'public','feed.js')),'text/javascript; charset=utf-8');
+  if(u.pathname==='/health') return send(res,200,'ok','text/plain; charset=utf-8');
+  if(u.pathname.startsWith('/article/')) {
+   const id=u.pathname.slice(9);if(!/^\d+$/.test(id))return send(res,404,shell('<main><h1>Article not found</h1></main>'));
+   const a=db.prepare('SELECT a.*,p.name AS publisher FROM articles a JOIN publishers p ON p.id=a.publisher_id WHERE a.id=?').get(Number(id));
+   if(!a)return send(res,404,shell('<main><h1>Article not found</h1></main>'));
+   const image=imageOf(a.image_urls), source=validURL(a.source_url);
+   const content=escape(a.content_text||'').split(/\n+/).map(x=>`<p>${x}</p>`).join('');
+   return send(res,200,shell(`<main class="article"><a class="back" href="/">‹ All stories</a><p class="eyebrow">${escape(a.publisher)}</p><h1>${escape(a.title)}</h1><p class="muted">${escape(a.publisher)} · ${escape(cleanDate(a.published_utc||''))}</p>${image?`<img class="article-image" src="${escape(image)}" alt="" referrerpolicy="no-referrer">`:''}<div class="article-content">${content}</div>${source?`<p><a class="source" href="${escape(source)}" rel="noopener noreferrer">View original on ScoopB.com</a></p>`:''}</main>`,a.title));
+  }
+  if(u.pathname!=='/')return send(res,404,shell('<main><h1>Page not found</h1></main>'));
+  const rawSport=u.searchParams.get('sport')||'', sport=sportsMap.has(rawSport)?rawSport:'';
+  const teamInput=u.searchParams.get('team')||'', teamRow=teams.find(x=>x.team===teamInput&&(!sport||x.sport===sport)), team=teamRow?.team||'';
+  const archive=u.searchParams.get('view')==='archive', view=archive?'archive':'';
+  const q=(u.searchParams.get('q')||'').trim().slice(0,100), rawPage=Number(u.searchParams.get('page')||1),page=Number.isSafeInteger(rawPage)&&rawPage>0?Math.min(rawPage,100000):1;
+  let where=['1=1'],params=[];
+  if(sport){where.push('EXISTS (SELECT 1 FROM article_sports s WHERE s.article_id=a.id AND s.sport=?)');params.push(sport)}
+  if(team){where.push('EXISTS (SELECT 1 FROM article_teams t WHERE t.article_id=a.id AND t.team=?)');params.push(team)}
+  if(q){where.push("(a.title LIKE ? ESCAPE '\\' OR a.excerpt LIKE ? ESCAPE '\\')");let term='%'+q.replace(/[\\%_]/g,'\\$&')+'%';params.push(term,term)}
+  const condition=where.join(' AND '),total=db.prepare(`SELECT COUNT(*) AS n FROM articles a WHERE ${condition}`).get(...params).n;
+  const visibleTotal=archive?total:Math.min(total,30);
+  const rows=db.prepare(`SELECT a.id,a.title,a.excerpt,a.published_utc,a.image_urls,p.name AS publisher FROM articles a JOIN publishers p ON p.id=a.publisher_id WHERE ${condition} ORDER BY a.published_utc DESC,a.id DESC LIMIT ? OFFSET ?`).all(...params,Math.max(0,Math.min(20,visibleTotal-(page-1)*20)),(page-1)*20);
+  const nav=`<nav><div class="nav-inner"><a class="${!sport?'active':''}" href="/">All stories</a>${sports.map(s=>`<a class="${sport===s.sport?'active':''}" href="${escape(link({sport:s.sport}))}">${escape(s.sport)}</a>`).join('')}</div></nav>`;
+  const teamOptions=teams.map(t=>`<option data-sport="${escape(t.sport)}" value="${escape(t.team)}" ${team===t.team?'selected':''}>${escape(t.team)} (${t.count})</option>`).join('');
+  const lead=page===1?rows[0]:null;
+  const cards=(lead?rows.slice(1):rows).map(a=>{let img=imageOf(a.image_urls);return `<article class="story" data-article-id="${a.id}">${img?`<a href="/article/${a.id}" class="thumb"><img loading="lazy" src="${escape(img)}" alt="" referrerpolicy="no-referrer"></a>`:'<div class="thumb placeholder">SB</div>'}<div><p class="eyebrow">${escape(a.publisher)}</p><h2><a href="/article/${a.id}">${escape(a.title)}</a></h2><p class="excerpt">${escape(a.excerpt||'')}</p><p class="muted">${escape(cleanDate(a.published_utc||''))}</p></div></article>`}).join('');
+  const hero=lead?`<section class="hero" aria-label="Latest story" data-article-id="${lead.id}">${imageOf(lead.image_urls)?`<img class="hero-image" src="${escape(imageOf(lead.image_urls))}" alt="" referrerpolicy="no-referrer">`:''}<div class="hero-copy"><p class="hero-kicker">Latest story · ${escape(lead.publisher)}</p><h2><a href="/article/${lead.id}">${escape(lead.title)}</a></h2><p class="hero-excerpt">${escape(lead.excerpt||'')}</p><p class="hero-date">${escape(cleanDate(lead.published_utc||''))}</p></div></section>`:'';
+  const prev=page>1?`<a href="${escape(link({sport,team,q,view,page:page-1}))}">Previous</a>`:'', next=page*20<visibleTotal?`<a class="next-page" href="${escape(link({sport,team,q,view,page:page+1}))}">${archive?'Next':'Load more stories'}</a>`:'';
+  const archiveLink=!archive && total>30?`<a class="archive-link" href="${escape(link({sport,team,q,view:'archive'}))}">Browse all ${total.toLocaleString()} matching stories</a>`:'';
+  const filters=`<form class="filters" method="get">${archive?'<input type="hidden" name="view" value="archive">':''}<label>Sport<select name="sport"><option value="">All sports</option>${sports.map(s=>`<option ${sport===s.sport?'selected':''} value="${escape(s.sport)}">${escape(s.sport)}</option>`).join('')}</select></label><label>Team<select name="team"><option value="">All teams</option>${teamOptions}</select></label><label>Search<input type="search" name="q" value="${escape(q)}" placeholder="Search headlines"></label><button type="submit">Apply filters</button></form>`;
+  const header=team||sport||'Latest stories';
+  const body=`${nav}<main><section class="intro"><div><p class="eyebrow">The stories behind the game</p><h1>${escape(header)}</h1><p class="muted">Sports news and conversations from Scoop B.</p></div></section>${filters}${hero}${!archive&&page===1?videoSection():''}<div class="results"><h2>${escape(header)}</h2><span>${total.toLocaleString()} stories</span></div><p class="note">Sport and team tags are being reviewed. Some stories may not appear in every relevant feed.</p><div class="feed" data-scroll="${archive?'off':'on'}">${cards||(!lead?'<p class="empty">No stories found. Try a different filter.</p>':'')}</div><div class="pagination">${prev}<span class="page-number">Page ${page}</span>${next}${archiveLink}<span class="load-status" role="status" aria-live="polite"></span></div></main>`;
+  return send(res,200,shell(body,header));
+ } catch(err){console.error(err);return send(res,500,shell('<main><h1>Something went wrong</h1><p>Please try again.</p></main>'))}});
+}
+if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {let port=Number(process.env.PORT||3000);createApp().listen(port,()=>console.log(`Scoop B Wire running at http://localhost:${port}`));}
