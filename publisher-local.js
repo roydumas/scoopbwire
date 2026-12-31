@@ -17,7 +17,7 @@ export function createLocalPublisherHandler({databasePath,stripeSecret,webhookSe
  const issue=(res,userId)=>{const token=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');db.prepare('DELETE FROM local_sessions WHERE expires<?').run(Date.now());db.prepare('INSERT INTO local_sessions VALUES(?,?,?,?)').run(sha(token),userId,csrf,Date.now()+86400000);res.setHeader('Set-Cookie',`publisher_session=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400`)};
  const hidden=s=>`<input type="hidden" name="csrf" value="${esc(s.csrf)}">`;
  const signForm=path=>page(path.includes('register')?'Create publisher account':'Publisher sign in',`<p>Local preview only. Publisher subscription: $19.99 USD per month.</p><form method="post" action="${path}"><label>Email <input type="email" name="email" required maxlength="254"></label><br><label>Password <input type="password" name="password" minlength="12" maxlength="200" required></label><br><button type="submit">Continue</button></form><p><a href="/publisher/register">Create an account</a> · <a href="/publisher/login">Sign in</a></p>`);
- return async function handle(req,res){
+ const handle = async function(req,res){
   const u=new URL(req.url,base);if(!u.pathname.startsWith('/publisher'))return false;
   if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)){output(res,403,page('Unavailable','<p>Publisher preview is restricted to this computer.</p>'));return true}
   try {
@@ -57,4 +57,7 @@ export function createLocalPublisherHandler({databasePath,stripeSecret,webhookSe
    output(res,404,page('Not found','<p>Page not found.</p>'));return true;
   }catch(err){output(res,400,page('Unable to continue',`<p>${esc(err.message)}</p><p><a href="/publisher">Return to publisher account</a></p>`));return true}
  };
+ let closed=false;
+ handle.close=()=>{if(closed)return;closed=true;try{service.close()}finally{db.close()}};
+ return handle;
 }

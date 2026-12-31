@@ -33,7 +33,7 @@ export function createApp(databasePath=dbPath, {publisherHandler=null}={}) {
  const sports=db.prepare('SELECT sport, COUNT(*) AS count FROM article_sports GROUP BY sport ORDER BY sport').all();
  const teams=db.prepare('SELECT sport,team,COUNT(*) AS count FROM article_teams GROUP BY sport,team ORDER BY team').all();
  const sportsMap=new Set(sports.map(x=>x.sport));
- return createServer(async (req,res)=>{try {
+ const server=createServer(async (req,res)=>{try {
   if(publisherHandler && await publisherHandler(req,res)) return;
   const u=new URL(req.url,'http://localhost');
   if(u.pathname==='/style.css') return send(res,200,readFileSync(path.join(root,'public','style.css')),'text/css; charset=utf-8');
@@ -71,6 +71,8 @@ export function createApp(databasePath=dbPath, {publisherHandler=null}={}) {
   const body=`${nav}<main><section class="intro"><div><p class="eyebrow">The stories behind the game</p><h1>${escape(header)}</h1><p class="muted">Sports news and conversations from Scoop B.</p></div></section>${filters}${hero}${!archive&&page===1?videoSection():''}<div class="results"><h2>${escape(header)}</h2><span>${total.toLocaleString()} stories</span></div><p class="note">Sport and team tags are being reviewed. Some stories may not appear in every relevant feed.</p><div class="feed" data-scroll="${archive?'off':'on'}">${cards||(!lead?'<p class="empty">No stories found. Try a different filter.</p>':'')}</div><div class="pagination">${prev}<span class="page-number">Page ${page}</span>${next}${archiveLink}<span class="load-status" role="status" aria-live="polite"></span></div></main>`;
   return send(res,200,shell(body,header));
  } catch(err){console.error(err);return send(res,500,shell('<main><h1>Something went wrong</h1><p>Please try again.</p></main>'))}});
+ server.once('close',()=>{try{publisherHandler?.close?.()}finally{db.close()}});
+ return server;
 }
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
  let port=Number(process.env.PORT||3000),publisherHandler=null,publisherTimer=null,working=false;
