@@ -1,12 +1,14 @@
 import Stripe from 'stripe';
 import { DatabaseSync } from 'node:sqlite';
 
+export const isTestStripeKey = key => typeof key === 'string' && /^(?:sk|rk)_test_/.test(key);
+
 // This service is not an authentication boundary. Callers must authenticate the
 // publisher, authorize ownership and protect state-changing requests against CSRF.
 export function createPublisherService({databasePath, stripeSecret, webhookSecret, baseUrl, stripeClient}) {
   const base = new URL(baseUrl);
   if (base.protocol !== 'https:' && !(base.protocol === 'http:' && ['localhost','127.0.0.1'].includes(base.hostname))) throw new Error('Base URL must be HTTPS or local development HTTP');
-  if (!stripeClient && !/^sk_test_/.test(stripeSecret || '')) throw new Error('A Stripe test secret key is required');
+  if (!stripeClient && !isTestStripeKey(stripeSecret)) throw new Error('A Stripe test secret key is required');
   const stripe = stripeClient || new Stripe(stripeSecret);
   const db = new DatabaseSync(databasePath);
   db.exec(`PRAGMA foreign_keys=ON;

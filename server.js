@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createLocalPublisherHandler } from './publisher-local.js';
+import { isTestStripeKey } from './publisher-service.js';
 import { importPublisherFeeds } from './publisher-feed-worker.js';
 import Stripe from 'stripe';
 
@@ -78,7 +79,7 @@ if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.
  let port=Number(process.env.PORT||3000),publisherHandler=null,publisherTimer=null,working=false;
  if(process.env.PUBLISHER_PREVIEW==='1') {
   const stripeSecret=process.env.STRIPE_TEST_SECRET_KEY,webhookSecret=process.env.STRIPE_TEST_WEBHOOK_SECRET;
-  if(!/^sk_test_/.test(stripeSecret||'')||!webhookSecret)throw Error('Publisher preview requires STRIPE_TEST_SECRET_KEY and STRIPE_TEST_WEBHOOK_SECRET');
+  if(!isTestStripeKey(stripeSecret)||!webhookSecret)throw Error('Publisher preview requires STRIPE_TEST_SECRET_KEY and STRIPE_TEST_WEBHOOK_SECRET');
   const databasePath=process.env.PUBLISHER_DB_PATH||path.join(root,'data','publishers.sqlite3');
   const baseUrl=`http://127.0.0.1:${port}`;
   publisherHandler=createLocalPublisherHandler({databasePath,stripeSecret,webhookSecret,baseUrl});
