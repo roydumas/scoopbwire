@@ -64,3 +64,13 @@ test('article URLs use slugs and redirect legacy or stale URLs to the canonical 
  assert.equal((await fetch(base+'/article/not-an-id',{redirect:'manual'})).status,404);
  assert.equal((await fetch(base+'/article/999999999999999999999',{redirect:'manual'})).status,404);
 });
+
+test('about and contact pages are linked and contact uses the original form',async()=>{
+ const home=await (await fetch(base+'/')).text();
+ assert.match(home,/href="\/about"/);assert.match(home,/href="\/contact"/);
+ const about=await fetch(base+'/about');assert.equal(about.status,200);
+ assert.match(await about.text(),/About Brandon “Scoop B” Robinson/);
+ const contact=await fetch(base+'/contact');assert.equal(contact.status,200);
+ const html=await contact.text();assert.match(html,/https:\/\/scoopb\.com\/#section_contact/);
+ assert.doesNotMatch(html,/mailto:hello@scoopbwire\.com/);
+});
