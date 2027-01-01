@@ -46,3 +46,21 @@ test('publisher signup demo is available without Stripe configuration',async()=>
 test('server binds locally by default and never exposes publisher preview',()=>{assert.equal(resolveBindAddress({}),'127.0.0.1');assert.equal(resolveBindAddress({SCOOP_BIND_ADDRESS:'0.0.0.0'}),'0.0.0.0');assert.equal(resolveBindAddress({PUBLISHER_PREVIEW:'1',SCOOP_BIND_ADDRESS:'0.0.0.0'}),'127.0.0.1')});
 
 test('hero precedes collapsed filters and active filters are indicated',async()=>{let r=await fetch(base+'/?sport=NBA');let text=await r.text();assert.ok(text.indexOf('<section class="hero"')<text.indexOf('<div class="results"'));assert.ok(text.indexOf('<div class="results"')<text.indexOf('<details class="filter-panel"'));assert.ok(text.indexOf('<details class="filter-panel"')<text.indexOf('<div class="feed"'));assert.match(text,/<details class="filter-panel"><summary>Filter stories <span class="filter-active">Filters applied<\/span>/);assert.match(text,/<form class="filters" method="get">/);r=await fetch(base+'/');text=await r.text();assert.match(text,/<details class="filter-panel"><summary>Filter stories<\/summary>/)});
+
+test('article URLs use slugs and redirect legacy or stale URLs to the canonical page',async()=>{
+ const expected='/article/nets-test-1';
+ let home=await (await fetch(base+'/?sport=NBA')).text();
+ assert.ok(home.includes(`href="${expected}"`));
+ let feed=await (await fetch(base+'/')).text();
+ assert.ok(feed.includes('href="/article/story-45-45"'));
+ for(const old of ['/article/1','/article/old-title-1','/article/nets-test-1/']) {
+  const r=await fetch(base+old+'?ref=demo',{redirect:'manual'});
+  assert.equal(r.status,301);assert.equal(r.headers.get('location'),expected+'?ref=demo');
+ }
+ const page=await fetch(base+expected,{headers:{host:'untrusted.example'}});
+ assert.equal(page.status,200);
+ assert.match(await page.text(),/<link rel="canonical" href="https:\/\/scoopbwire\.com\/article\/nets-test-1">/);
+ assert.equal((await fetch(base+'/article/no-such-story-999',{redirect:'manual'})).status,404);
+ assert.equal((await fetch(base+'/article/not-an-id',{redirect:'manual'})).status,404);
+ assert.equal((await fetch(base+'/article/999999999999999999999',{redirect:'manual'})).status,404);
+});
