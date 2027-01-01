@@ -11,6 +11,7 @@ import {publisherSignupPage} from './publisher-signup.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dbPath = process.env.SCOOP_DB_PATH || path.join(root, 'data', 'scoopb_articles.sqlite3');
+export const resolveBindAddress = env => env.PUBLISHER_PREVIEW === '1' ? '127.0.0.1' : (env.SCOOP_BIND_ADDRESS || '127.0.0.1');
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const qp = entries => new URLSearchParams(Object.entries(entries).filter(([,v])=>v!=='' && v!==undefined)).toString();
 const link = entries => '/?'+qp(entries);
@@ -92,5 +93,5 @@ if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.
   const poll=async()=>{if(working)return;working=true;try{await importPublisherFeeds(databasePath,{isSubscriptionActive:async account=>{if(!account.stripe_subscription_id)return false;const sub=await stripe.subscriptions.retrieve(account.stripe_subscription_id);return sub.livemode===false&&sub.status==='active'&&sub.customer===account.stripe_customer_id}})}catch(err){console.error('Publisher feed poll failed:',err.message)}finally{working=false}};
   void poll();publisherTimer=setInterval(poll,15*60*1000);publisherTimer.unref();
  }
- const server=createApp(dbPath,{publisherHandler});server.on('close',()=>{if(publisherTimer)clearInterval(publisherTimer)});server.listen(port,process.env.PUBLISHER_PREVIEW==='1'?'127.0.0.1':undefined,()=>console.log(`Scoop B Wire running at http://127.0.0.1:${port}`));
+ const server=createApp(dbPath,{publisherHandler});server.on('close',()=>{if(publisherTimer)clearInterval(publisherTimer)});const host=resolveBindAddress(process.env);server.listen(port,host,()=>console.log(`Scoop B Wire listening on ${host}:${port}`));
 }
