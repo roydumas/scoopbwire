@@ -61,7 +61,7 @@ sudo install -o scoopbwire -g scoopbwire -m 0640 data/scoopb_articles.sqlite3 /v
 sudo install -m 0644 deploy/scoopbwire.service /etc/systemd/system/scoopbwire.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now scoopbwire
-curl -fsS --retry 5 --retry-delay 2 http://127.0.0.1:3000/health
+curl -fsS --retry 10 --retry-delay 2 --retry-connrefused --max-time 3 http://127.0.0.1:3000/health
 printf '\n'
 
 echo 'Installing Caddy from the official Caddy repository...'
