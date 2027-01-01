@@ -2,6 +2,8 @@
 
 This is a deployment preparation for the public article feed and publisher signup **design demo**. Passwordless messaging, publisher login, subscriptions, automated partner feeds and editorial publishing are not production-ready and must not be exposed. The demo does not send messages or create accounts. The SQLite article snapshot is not committed to Git; do not upload it to the public repository.
 
+The fresh-server script `deploy/install-ubuntu-demo.sh` implements the steps below for the confirmed Ubuntu 24.04 x86_64 Lightsail instance. Review it before running. It stops if it detects an existing app, Node directory or Caddy configuration; if a step fails, inspect the error before retrying.
+
 ## Infrastructure
 
 - Separate Ubuntu 24.04 Lightsail instance with 1 GB RAM and public IPv4 in `us-west-2`, subject to checking the AWS console's current price and availability.
