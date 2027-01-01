@@ -7,6 +7,7 @@ import { createLocalPublisherHandler } from './publisher-local.js';
 import { isTestStripeKey } from './publisher-service.js';
 import { importPublisherFeeds } from './publisher-feed-worker.js';
 import Stripe from 'stripe';
+import {publisherSignupPage} from './publisher-signup.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dbPath = process.env.SCOOP_DB_PATH || path.join(root, 'data', 'scoopb_articles.sqlite3');
@@ -35,8 +36,12 @@ export function createApp(databasePath=dbPath, {publisherHandler=null}={}) {
  const teams=db.prepare('SELECT sport,team,COUNT(*) AS count FROM article_teams GROUP BY sport,team ORDER BY team').all();
  const sportsMap=new Set(sports.map(x=>x.sport));
  const server=createServer(async (req,res)=>{try {
-  if(publisherHandler && await publisherHandler(req,res)) return;
   const u=new URL(req.url,'http://localhost');
+  if(u.pathname==='/signup-demo.css') return send(res,200,readFileSync(path.join(root,'public','signup-demo.css')),'text/css; charset=utf-8');
+  if(u.pathname==='/signup-demo.js') return send(res,200,readFileSync(path.join(root,'public','signup-demo.js')),'text/javascript; charset=utf-8');
+  if(u.pathname==='/publisher/demo') {if(req.method!=='GET') return send(res,405,'Demo only. No message was sent.','text/plain; charset=utf-8'); return send(res,200,publisherSignupPage({sms:process.env.PUBLISHER_DEMO_SMS==='1',loginAvailable:!!publisherHandler}));}
+  if(publisherHandler && await publisherHandler(req,res)) return;
+  if(u.pathname==='/publisher/register' && req.method==='GET')return send(res,200,publisherSignupPage({sms:process.env.PUBLISHER_DEMO_SMS==='1'}));
   if(u.pathname==='/style.css') return send(res,200,readFileSync(path.join(root,'public','style.css')),'text/css; charset=utf-8');
   if(u.pathname==='/feed.js') return send(res,200,readFileSync(path.join(root,'public','feed.js')),'text/javascript; charset=utf-8');
   if(u.pathname==='/health') return send(res,200,'ok','text/plain; charset=utf-8');

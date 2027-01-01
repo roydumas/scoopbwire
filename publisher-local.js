@@ -2,6 +2,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,scryptSync,timingSafeEqual,createHash} from 'node:crypto';
 import {createPublisherService} from './publisher-service.js';
+import {publisherSignupPage} from './publisher-signup.js';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const cookie=req=>{const match=(req.headers.cookie||'').match(/(?:^|;\s*)publisher_session=([a-f0-9]{64})(?:;|$)/);return match?.[1]||''};
@@ -21,7 +22,8 @@ export function createLocalPublisherHandler({databasePath,stripeSecret,webhookSe
   const u=new URL(req.url,base);if(!u.pathname.startsWith('/publisher'))return false;
   if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)){output(res,403,page('Unavailable','<p>Publisher preview is restricted to this computer.</p>'));return true}
   try {
-   if(req.method==='GET'&&(u.pathname==='/publisher/register'||u.pathname==='/publisher/login')){output(res,200,signForm(u.pathname));return true}
+   if(req.method==='GET'&&u.pathname==='/publisher/register'){output(res,200,publisherSignupPage({sms:process.env.PUBLISHER_DEMO_SMS==='1',loginAvailable:true}));return true}
+   if(req.method==='GET'&&u.pathname==='/publisher/login'){output(res,200,signForm(u.pathname));return true}
    if(req.method==='POST'&&(u.pathname==='/publisher/register'||u.pathname==='/publisher/login')){
     if(req.headers.origin!==base.origin){output(res,403,page('Request rejected','<p>Invalid request origin.</p>'));return true}
     const ip=req.socket.remoteAddress;const now=Date.now(), prior=(attempts.get(ip)||[]).filter(t=>now-t<600000);if(prior.length>=15){output(res,429,page('Try later','<p>Too many attempts.</p>'));return true}prior.push(now);attempts.set(ip,prior);
