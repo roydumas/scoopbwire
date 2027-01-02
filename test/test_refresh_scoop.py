@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
-from refresh_scoop import refresh
+from refresh_scoop import refresh, fetch_posts
 
 NOW = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
 def post(pid=123, title='Brooklyn Nets update'):
@@ -34,5 +34,27 @@ class RefreshTests(unittest.TestCase):
         d=sqlite3.connect(self.db);self.assertEqual(d.execute('SELECT count(*) FROM articles').fetchone()[0],1);self.assertEqual(d.execute('SELECT completed_through FROM scoop_refresh_state').fetchone()[0],'2027-01-02T11:55:00Z');d.close()
     def test_missing_database_does_not_create_one(self):
         with self.assertRaises(sqlite3.OperationalError): refresh(self.db.parent/'missing',NOW,lambda a,b:[])
+
+class FetchTests(unittest.TestCase):
+    def response(self, entries, pages):
+        import io, json
+        class Response(io.BytesIO):
+            headers={'X-WP-TotalPages': str(pages)}
+        return Response(json.dumps(entries).encode())
+    def test_pages_are_combined_and_empty_result_succeeds(self):
+        calls=[]
+        def request(req,timeout):
+            calls.append(req.full_url)
+            return self.response([post(len(calls))],2)
+        self.assertEqual(len(fetch_posts(NOW,NOW,request)),2)
+        self.assertEqual(len(calls),2)
+        self.assertEqual(fetch_posts(NOW,NOW,lambda req,timeout:self.response([],0)),[])
+    def test_excessive_or_changing_page_count_fails_closed(self):
+        with self.assertRaises(ValueError): fetch_posts(NOW,NOW,lambda req,timeout:self.response([],11))
+        calls=[]
+        def changing(req,timeout):
+            calls.append(1)
+            return self.response([post(len(calls))],2 if len(calls)==1 else 1)
+        with self.assertRaises(ValueError): fetch_posts(NOW,NOW,changing)
 
 if __name__ == '__main__': unittest.main()
