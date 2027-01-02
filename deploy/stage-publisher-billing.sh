@@ -8,7 +8,7 @@ new="/opt/scoopbwire/releases/$new_revision"
 config=/etc/systemd/system/scoopbwire.service.d/publisher-auth.conf
 auth_env=/etc/scoopbwire/publisher-auth.env
 database=/var/lib/scoopbwire/publishers.sqlite3
-if [[ $(id -un) != ubuntu ]] || [[ ! -r "$old/server.js" ]] || [[ ! -f "$config" ]] || [[ ! -f "$database" ]]; then
+if [[ $(id -un) != ubuntu ]] || [[ ! -r "$old/server.js" ]] || [[ ! -f "$config" ]]; then
   echo 'Expected the active publisher account release and database on the Scoop B Wire server.' >&2; exit 1
 fi
 if [[ -e "$new" ]]; then echo 'The target release already exists. Stop and inspect before retrying.' >&2; exit 1; fi
@@ -19,6 +19,7 @@ if [[ $(git hash-object "$old/server.js") != a4b20c93f4153787f0c28f96fff36dda62f
   echo 'Existing release or service configuration differs from the expected version. No changes made.' >&2; exit 1
 fi
 sudo -n true
+if ! sudo test -f "$database"; then echo 'Publisher database not found. No changes made.' >&2; exit 1; fi
 if ! sudo grep -Fxq "PUBLISHER_DB_PATH=$database" "$auth_env" || sudo grep -Eq '^PUBLISHER_(STRIPE_TEST|FEED_IMPORT)_ENABLED=1$' "$auth_env"; then
   echo 'Publisher database or existing billing configuration differs from expectations. No changes made.' >&2; exit 1
 fi
