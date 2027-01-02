@@ -27,6 +27,15 @@ export function createEditorialStore({databasePath,archivePath}) {
   id INTEGER PRIMARY KEY,item_id INTEGER NOT NULL REFERENCES publisher_feed_items(id),
   actor TEXT NOT NULL,action TEXT NOT NULL,note TEXT NOT NULL DEFAULT '',created_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
  );`);
+ // Restore table markup only when the current snapshot exactly matches the old
+ // sanitizer output. This preserves editorial changes and never trusts raw HTML.
+ db.exec('BEGIN IMMEDIATE');
+ try {
+  const candidates=db.prepare(`SELECT e.item_id,e.body_html,f.content_html,f.excerpt FROM editorial_publications e JOIN publisher_feed_items f ON f.id=e.item_id WHERE (instr(lower(f.content_html),'<table')>0 OR instr(lower(f.content_html),'<figure')>0)`).all();
+  const update=db.prepare('UPDATE editorial_publications SET body_html=? WHERE item_id=? AND body_html=?');
+  for(const row of candidates){const legacy=articleBodyHtml(row.content_html,row.excerpt,{preserveTables:false});if(row.body_html!==legacy)continue;const restored=articleBodyHtml(row.content_html,row.excerpt);if(/<(table|figure)[\s>]/i.test(restored))update.run(restored,row.item_id,row.body_html)}
+  db.exec('COMMIT');
+ } catch(err){db.exec('ROLLBACK');throw err}
  const archive=new DatabaseSync(archivePath,{readOnly:true});
  const archivedTeams=archive.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='article_teams'").get()?archive.prepare('SELECT DISTINCT sport,team FROM article_teams').all():[];
  const existingTeams=db.prepare("SELECT DISTINCT e.sport,t.team FROM editorial_publications e JOIN editorial_publication_teams t ON t.item_id=e.item_id").all();

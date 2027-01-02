@@ -34,9 +34,17 @@
   const feed = document.querySelector('.feed');
   const pagination = document.querySelector('.pagination');
   let next = pagination?.querySelector('.next-page');
-  if (!feed || feed.dataset?.scroll === 'off' || !next || !('IntersectionObserver' in window)) return;
+  if (!feed || !pagination || feed.dataset?.scroll === 'off' || !('IntersectionObserver' in window)) return;
 
   const status = pagination.querySelector('.load-status');
+  pagination.before(status);
+  status.classList.add('feed-live-status');
+  pagination.hidden = true;
+  if (!next) return;
+  const sentinel = document.createElement('div');
+  sentinel.setAttribute('aria-hidden','true');
+  sentinel.className = 'feed-sentinel';
+  pagination.before(sentinel);
   const seen = new Set([...document.querySelectorAll('[data-article-id]')].map(el => el.dataset.articleId));
   let loading = false;
   let observer;
@@ -66,15 +74,17 @@
       }
     } catch {
       observer.disconnect();
+      pagination.hidden = false;
+      status.classList.remove('feed-live-status');
       status.textContent = 'Could not load more stories automatically. Use the link to try again.';
     } finally {
       loading = false;
       if (next && observer && status.textContent === 'More stories loaded.') {
-        observer.unobserve(next);
-        observer.observe(next);
+        observer.unobserve(sentinel);
+        observer.observe(sentinel);
       }
     }
   };
   observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) load(); }, {rootMargin: '300px'});
-  observer.observe(next);
+  observer.observe(sentinel);
 })();
