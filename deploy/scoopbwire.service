@@ -12,6 +12,7 @@ Environment=PORT=3000
 Environment=SCOOP_BIND_ADDRESS=127.0.0.1
 Environment=SCOOP_DB_PATH=/var/lib/scoopbwire/scoopb_articles.sqlite3
 Environment=PUBLISHER_PREVIEW=0
+Environment=PUBLISHER_AUTH_ENABLED=0
 Environment=PUBLISHER_DEMO_SMS=0
 ExecStart=/opt/node/bin/node /opt/scoopbwire/app/server.js
 Restart=on-failure

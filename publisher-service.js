@@ -5,11 +5,11 @@ export const isTestStripeKey = key => typeof key === 'string' && /^(?:sk|rk)_tes
 
 // This service is not an authentication boundary. Callers must authenticate the
 // publisher, authorize ownership and protect state-changing requests against CSRF.
-export function createPublisherService({databasePath, stripeSecret, webhookSecret, baseUrl, stripeClient}) {
+export function createPublisherService({databasePath, stripeSecret, webhookSecret, baseUrl, stripeClient, accountOnly=false}) {
   const base = new URL(baseUrl);
   if (base.protocol !== 'https:' && !(base.protocol === 'http:' && ['localhost','127.0.0.1'].includes(base.hostname))) throw new Error('Base URL must be HTTPS or local development HTTP');
-  if (!stripeClient && !isTestStripeKey(stripeSecret)) throw new Error('A Stripe test secret key is required');
-  const stripe = stripeClient || new Stripe(stripeSecret);
+  if (!stripeClient && !isTestStripeKey(stripeSecret) && !accountOnly) throw new Error('A Stripe test secret key is required');
+  const stripe = stripeClient || (stripeSecret ? new Stripe(stripeSecret) : null);
   const db = new DatabaseSync(databasePath);
   db.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS publisher_accounts (
@@ -50,6 +50,7 @@ export function createPublisherService({databasePath, stripeSecret, webhookSecre
     return getAccount(subject);
   }
   async function createCheckout(subject) {
+    if(!stripe) throw new Error('Subscriptions are not available yet');
     if(checkoutLocks.has(subject))return checkoutLocks.get(subject);
     const work=(async()=>{
       const account=getAccount(subject);if(!account) throw new Error('Publisher account not found');
@@ -66,8 +67,9 @@ export function createPublisherService({databasePath, stripeSecret, webhookSecre
       return session;
     })();checkoutLocks.set(subject,work);try{return await work}finally{checkoutLocks.delete(subject)}
   }
-  async function createBillingPortal(subject) {const account=getAccount(subject);if(!account?.stripe_customer_id)throw new Error('No Stripe customer found');return stripe.billingPortal.sessions.create({customer:account.stripe_customer_id,return_url:new URL('/publisher/billing',base).href});}
+  async function createBillingPortal(subject) {if(!stripe)throw new Error('Subscriptions are not available yet');const account=getAccount(subject);if(!account?.stripe_customer_id)throw new Error('No Stripe customer found');return stripe.billingPortal.sessions.create({customer:account.stripe_customer_id,return_url:new URL('/publisher/billing',base).href});}
   async function handleWebhook(body, signature) {
+    if(!stripe) throw new Error('Subscriptions are not available yet');
     if(!webhookSecret) throw new Error('Stripe webhook secret is required');
     const event=stripe.webhooks.constructEvent(body,signature,webhookSecret);
     if(event.livemode!==false) throw new Error('Only Stripe test-mode events are accepted');
