@@ -53,3 +53,10 @@ test('a link can be consumed only once under concurrent confirmation',async t=>{
  const post=(route,data)=>fetch(base+route,{method:'POST',headers:{origin:base,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(data),redirect:'manual'});
  await post('/publisher/request-link',{email:'race@example.com'});const secret=new URLSearchParams(new URL(mail.url).hash.slice(1)).get('token');const responses=await Promise.all([post('/publisher/verify',{token:secret}),post('/publisher/verify',{token:secret})]);assert.deepEqual(responses.map(r=>r.status).sort(),[303,400]);
 });
+
+test('main server routes the live signup and verification script to passwordless auth',async t=>{
+ const {createApp}=await import('../server.js');const dir=mkdtempSync(path.join(tmpdir(),'scoop-auth-app-')),articleDb=path.join(dir,'articles.db'),publisherDb=path.join(dir,'publishers.db');
+ const db=new DatabaseSync(articleDb);db.exec('CREATE TABLE article_sports(article_id INTEGER,sport TEXT);CREATE TABLE article_teams(article_id INTEGER,sport TEXT,team TEXT);');db.close();
+ const handler=createPublisherAuthHandler({databasePath:publisherDb,baseUrl:'http://127.0.0.1:3000',sendEmail:async()=>{}});const server=createApp(articleDb,{publisherHandler:handler});await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true})});
+ const base=`http://127.0.0.1:${server.address().port}`;let r=await fetch(base+'/publisher/register');assert.equal(r.status,200);assert.match(await r.text(),/action="\/publisher\/request-link"/);r=await fetch(base+'/publisher-verify.js');assert.equal(r.status,200);assert.match(await r.text(),/history\.replaceState/);
+});
