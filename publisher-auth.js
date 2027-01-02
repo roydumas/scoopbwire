@@ -68,7 +68,7 @@ export function createPublisherAuthHandler({databasePath,baseUrl,sendEmail,clock
     catch(err){const bad=err.type==='StripeSignatureVerificationError'||err.name==='StripeSignatureVerificationError'||err.code==='STRIPE_LIVE_EVENT';console.error(bad?'Stripe webhook rejected':'Stripe webhook processing failed');res.writeHead(bad?400:500,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'});res.end(bad?'Invalid webhook':'Webhook processing failed')}
     return true;
    }
-   if(req.method==='GET'&&['/publisher/register','/publisher/login'].includes(u.pathname)){send(res,200,signup());return true}
+   if(req.method==='GET'&&['/publisher/register','/publisher/login'].includes(u.pathname)){if(current(req))redirect(res,'/publisher');else send(res,200,signup());return true}
    if(req.method==='POST'&&u.pathname==='/publisher/request-link'){
     if(!validOrigin(req,base)){send(res,403,page('Request rejected','<p>Please try again from Scoop B Wire.</p>'));return true}
     const f=await form(req),email=String(f.get('email')||'').trim().toLowerCase(),now=clock();if(!validEmail(email)){send(res,400,page('Check your email','<p>Enter a valid email address.</p><p><a href="/publisher/login">Try again</a></p>'));return true}
