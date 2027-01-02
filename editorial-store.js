@@ -31,9 +31,9 @@ export function createEditorialStore({databasePath,archivePath}) {
  // sanitizer output. This preserves editorial changes and never trusts raw HTML.
  db.exec('BEGIN IMMEDIATE');
  try {
-  const candidates=db.prepare(`SELECT e.item_id,e.body_html,f.content_html,f.excerpt FROM editorial_publications e JOIN publisher_feed_items f ON f.id=e.item_id WHERE instr(lower(f.content_html),'<table')>0 AND instr(lower(e.body_html),'<table')=0`).all();
+  const candidates=db.prepare(`SELECT e.item_id,e.body_html,f.content_html,f.excerpt FROM editorial_publications e JOIN publisher_feed_items f ON f.id=e.item_id WHERE (instr(lower(f.content_html),'<table')>0 OR instr(lower(f.content_html),'<figure')>0)`).all();
   const update=db.prepare('UPDATE editorial_publications SET body_html=? WHERE item_id=? AND body_html=?');
-  for(const row of candidates){const legacy=articleBodyHtml(row.content_html,row.excerpt,{preserveTables:false});if(row.body_html!==legacy)continue;const restored=articleBodyHtml(row.content_html,row.excerpt);if(/<table[\s>]/i.test(restored))update.run(restored,row.item_id,row.body_html)}
+  for(const row of candidates){const legacy=articleBodyHtml(row.content_html,row.excerpt,{preserveTables:false});if(row.body_html!==legacy)continue;const restored=articleBodyHtml(row.content_html,row.excerpt);if(/<(table|figure)[\s>]/i.test(restored))update.run(restored,row.item_id,row.body_html)}
   db.exec('COMMIT');
  } catch(err){db.exec('ROLLBACK');throw err}
  const archive=new DatabaseSync(archivePath,{readOnly:true});
