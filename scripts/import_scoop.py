@@ -7,7 +7,6 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent
 DB=ROOT.parent/'data'/'scoopb_articles.sqlite3'
-DB.parent.mkdir(parents=True, exist_ok=True)
 API='https://scoopb.com/wp-json/wp/v2/posts'
 FIELDS='id,date,date_gmt,modified,link,title,content,excerpt,categories,tags,featured_media,author'
 TEAMS={
@@ -47,6 +46,7 @@ def fetch(page):
  raise RuntimeError('Unable to retrieve page '+str(page))
 
 def main():
+ DB.parent.mkdir(parents=True, exist_ok=True)
  db=sqlite3.connect(DB);db.executescript('''
  CREATE TABLE IF NOT EXISTS publishers (id INTEGER PRIMARY KEY,name TEXT NOT NULL,site_url TEXT NOT NULL UNIQUE);
  CREATE TABLE IF NOT EXISTS articles (id INTEGER PRIMARY KEY, publisher_id INTEGER NOT NULL,source_id INTEGER NOT NULL,source_url TEXT NOT NULL UNIQUE,title TEXT NOT NULL,published_local TEXT,published_utc TEXT,modified_local TEXT,content_html TEXT,content_text TEXT,excerpt TEXT,featured_media_id INTEGER,author_id INTEGER,source_categories TEXT,source_tags TEXT,image_urls TEXT,imported_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(publisher_id,source_id));
