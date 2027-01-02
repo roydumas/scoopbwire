@@ -1,0 +1,17 @@
+[Unit]
+Description=Refresh Scoop B articles from WordPress
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=scoopbwire
+Group=scoopbwire
+Environment=SCOOP_DB_PATH=/var/lib/scoopbwire/scoopb_articles.sqlite3
+WorkingDirectory=/opt/scoopbwire/jobs/scoop-refresh
+ExecStart=/usr/bin/python3 /opt/scoopbwire/jobs/scoop-refresh/refresh_scoop.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/scoopbwire
