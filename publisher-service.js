@@ -1,5 +1,6 @@
 import Stripe from 'stripe';
 import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 
 export const isTestStripeKey = key => typeof key === 'string' && /^(?:sk|rk)_test_/.test(key);
 
@@ -8,7 +9,7 @@ export const isTestStripeKey = key => typeof key === 'string' && /^(?:sk|rk)_tes
 export function createPublisherService({databasePath, stripeSecret, webhookSecret, baseUrl, stripeClient, accountOnly=false}) {
   const base = new URL(baseUrl);
   if (base.protocol !== 'https:' && !(base.protocol === 'http:' && ['localhost','127.0.0.1'].includes(base.hostname))) throw new Error('Base URL must be HTTPS or local development HTTP');
-  if (!stripeClient && !isTestStripeKey(stripeSecret) && !accountOnly) throw new Error('A Stripe test secret key is required');
+  if ((stripeSecret && !isTestStripeKey(stripeSecret)) || (!stripeClient && !stripeSecret && !accountOnly)) throw new Error('A Stripe test secret key is required');
   const stripe = stripeClient || (stripeSecret ? new Stripe(stripeSecret) : null);
   const db = new DatabaseSync(databasePath);
   db.exec(`PRAGMA foreign_keys=ON;
@@ -20,6 +21,8 @@ export function createPublisherService({databasePath, stripeSecret, webhookSecre
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );`);
   if (!db.prepare("PRAGMA table_info(publisher_accounts)").all().some(c=>c.name==='checkout_session_id')) db.exec('ALTER TABLE publisher_accounts ADD COLUMN checkout_session_id TEXT');
+  if (!db.prepare("PRAGMA table_info(publisher_accounts)").all().some(c=>c.name==='checkout_attempt_key')) db.exec('ALTER TABLE publisher_accounts ADD COLUMN checkout_attempt_key TEXT');
+  if (!db.prepare("PRAGMA table_info(publisher_accounts)").all().some(c=>c.name==='checkout_attempt_mode')) db.exec('ALTER TABLE publisher_accounts ADD COLUMN checkout_attempt_mode TEXT');
   const checkoutLocks=new Map();
   const getAccount = subject => db.prepare('SELECT * FROM publisher_accounts WHERE subject=?').get(subject);
   const httpsUrl = (input, {optional=false}={}) => {
@@ -49,7 +52,7 @@ export function createPublisherService({databasePath, stripeSecret, webhookSecre
     db.prepare('UPDATE publisher_accounts SET display_name=?,avatar_url=?,socials_json=?,feeds_json=?,updated_at=CURRENT_TIMESTAMP WHERE subject=?').run(displayName,avatarUrl,JSON.stringify(socials),JSON.stringify(feeds),subject);
     return getAccount(subject);
   }
-  async function createCheckout(subject) {
+  async function createCheckout(subject, {email}={}) {
     if(!stripe) throw new Error('Subscriptions are not available yet');
     if(checkoutLocks.has(subject))return checkoutLocks.get(subject);
     const work=(async()=>{
@@ -61,18 +64,28 @@ export function createPublisherService({databasePath, stripeSecret, webhookSecre
         if(existing.status==='complete')throw new Error('Checkout completed; waiting for subscription confirmation');
       }
       let customer=account.stripe_customer_id;
-      if(!customer){const result=await stripe.customers.create({metadata:{publisher_id:String(account.id)}},{idempotencyKey:`publisher-customer-${account.id}`});customer=result.id;db.prepare('UPDATE publisher_accounts SET stripe_customer_id=? WHERE id=?').run(customer,account.id);}
-      const session=await stripe.checkout.sessions.create({mode:'subscription',customer,client_reference_id:String(account.id),line_items:[{price_data:{currency:'usd',unit_amount:1999,recurring:{interval:'month'},product_data:{name:'Scoop B Wire Publisher'}},quantity:1}],subscription_data:{metadata:{publisher_id:String(account.id)}},success_url:new URL('/publisher/checkout-return',base).href,cancel_url:new URL('/publisher/billing',base).href});
+      if(!customer){const result=await stripe.customers.create({...(email?{email}:{}),metadata:{publisher_id:String(account.id)}},{idempotencyKey:`publisher-customer-${account.id}`});customer=result.id;db.prepare('UPDATE publisher_accounts SET stripe_customer_id=? WHERE id=?').run(customer,account.id);}
+      const params={mode:'subscription',customer,client_reference_id:String(account.id),line_items:[{price_data:{currency:'usd',unit_amount:1999,recurring:{interval:'month'},product_data:{name:'Scoop B Wire Publisher'}},quantity:1}],subscription_data:{metadata:{publisher_id:String(account.id)}},success_url:new URL('/publisher/checkout-return',base).href,cancel_url:new URL('/publisher/billing',base).href};
+      let attempt=account.checkout_attempt_key;
+      // An older attempt may have succeeded at Stripe before its session ID was saved.
+      // Retry it unchanged first; replace it only after the specific validation failure.
+      if(attempt && !account.checkout_attempt_mode && !account.checkout_session_id){
+        try{const previous=await stripe.checkout.sessions.create(params,{idempotencyKey:attempt});db.prepare('UPDATE publisher_accounts SET checkout_session_id=? WHERE id=?').run(previous.id,account.id);return previous;}
+        catch(err){if(err.type!=='StripeInvalidRequestError'||!/product tax code is missing/i.test(err.message)||!/Managed Payments/i.test(err.message))throw err;attempt=null;}
+      }
+      if(!attempt || account.checkout_session_id){attempt=`publisher-checkout-${account.id}-${randomUUID()}`;db.prepare("UPDATE publisher_accounts SET checkout_attempt_key=?,checkout_attempt_mode='test_standard_v1',checkout_session_id=NULL WHERE id=?").run(attempt,account.id);}
+      // All callers use a Stripe test client. Live payment behavior is intentionally unspecified.
+      const session=await stripe.checkout.sessions.create({...params,managed_payments:{enabled:false}},{idempotencyKey:attempt});
       db.prepare('UPDATE publisher_accounts SET checkout_session_id=? WHERE id=?').run(session.id,account.id);
       return session;
     })();checkoutLocks.set(subject,work);try{return await work}finally{checkoutLocks.delete(subject)}
   }
-  async function createBillingPortal(subject) {if(!stripe)throw new Error('Subscriptions are not available yet');const account=getAccount(subject);if(!account?.stripe_customer_id)throw new Error('No Stripe customer found');return stripe.billingPortal.sessions.create({customer:account.stripe_customer_id,return_url:new URL('/publisher/billing',base).href});}
+  async function createBillingPortal(subject) {if(!stripe)throw new Error('Subscriptions are not available yet');const account=getAccount(subject);if(!account?.stripe_customer_id)throw new Error('No Stripe customer found');return stripe.billingPortal.sessions.create({customer:account.stripe_customer_id,return_url:new URL('/publisher?billing=managed',base).href});}
   async function handleWebhook(body, signature) {
     if(!stripe) throw new Error('Subscriptions are not available yet');
     if(!webhookSecret) throw new Error('Stripe webhook secret is required');
     const event=stripe.webhooks.constructEvent(body,signature,webhookSecret);
-    if(event.livemode!==false) throw new Error('Only Stripe test-mode events are accepted');
+    if(event.livemode!==false) {const error=new Error('Only Stripe test-mode events are accepted');error.code='STRIPE_LIVE_EVENT';throw error;}
     const obj=event.data.object;
     let subscriptionId;
     if(event.type.startsWith('customer.subscription.')) subscriptionId=obj.id;
@@ -80,13 +93,13 @@ export function createPublisherService({databasePath, stripeSecret, webhookSecre
     else return false;
     if(!subscriptionId) return false;
     const subscription=await stripe.subscriptions.retrieve(subscriptionId);
-    if(subscription.livemode!==false) throw new Error('Only test-mode subscriptions are accepted');
+    if(subscription.livemode!==false) {const error=new Error('Only test-mode subscriptions are accepted');error.code='STRIPE_LIVE_EVENT';throw error;}
     const publisherId=subscription.metadata?.publisher_id, customer=typeof subscription.customer==='string'?subscription.customer:subscription.customer?.id;
     if(!/^\d+$/.test(publisherId||'')||!customer) return false;
     const account=db.prepare('SELECT * FROM publisher_accounts WHERE id=? AND stripe_customer_id=?').get(Number(publisherId),customer);
     if(!account) return false;
     if(account.stripe_subscription_id && account.stripe_subscription_id!==subscription.id && !['canceled','incomplete_expired'].includes(account.subscription_status)) return false;
-    db.prepare('UPDATE publisher_accounts SET stripe_subscription_id=?,subscription_status=?,checkout_session_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(subscription.id,subscription.status,account.id);
+    db.prepare('UPDATE publisher_accounts SET stripe_subscription_id=?,subscription_status=?,checkout_session_id=NULL,checkout_attempt_key=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(subscription.id,subscription.pause_collection?'paused':subscription.status,account.id);
     return true;
   }
   return {createAccount,getAccount,updateProfile,createCheckout,createBillingPortal,handleWebhook,close:()=>db.close()};
