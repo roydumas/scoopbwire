@@ -41,6 +41,7 @@ export function createApp(databasePath=dbPath, {publisherHandler=null}={}) {
  const sportsMap=new Set(sports.map(x=>x.sport));
  const server=createServer(async (req,res)=>{try {
   const u=new URL(req.url,'http://localhost');
+  if(u.pathname==='/assets/scoop-b-logo.png') return send(res,200,readFileSync(path.join(root,'public','assets','scoop-b-logo.png')),'image/png');
   if(u.pathname==='/signup-demo.css') return send(res,200,readFileSync(path.join(root,'public','signup-demo.css')),'text/css; charset=utf-8');
   if(u.pathname==='/publisher-verify.js') return send(res,200,readFileSync(path.join(root,'public','publisher-verify.js')),'text/javascript; charset=utf-8');
   if(u.pathname==='/signup-demo.js') return send(res,200,readFileSync(path.join(root,'public','signup-demo.js')),'text/javascript; charset=utf-8');

@@ -5,7 +5,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {createPublisherAuthHandler,createSesMailer} from '../publisher-auth.js';
+import {createPublisherAuthHandler,createSesMailer,renderSignInEmail} from '../publisher-auth.js';
 
 test('email links create and restore publisher accounts once, with secure request checks',async t=>{
  const dir=mkdtempSync(path.join(tmpdir(),'scoop-auth-')),dbPath=path.join(dir,'publishers.db');let handler,now=1000000,emails=[];
@@ -30,7 +30,7 @@ test('email links create and restore publisher accounts once, with secure reques
  await post('/publisher/request-link',{email:'expired@example.com'});next=new URLSearchParams(new URL(emails.at(-1).url).hash.slice(1)).get('token');now+=900001;r=await post('/publisher/verify',{token:next});assert.equal(r.status,400);
 });
 
-test('SES mailer sends the verified sender and token link',async()=>{let command;const mailer=createSesMailer({region:'us-west-2',from:'hello@scoopbwire.com',client:{send:async c=>{command=c}}});await mailer({email:'a@example.com',url:'https://scoopbwire.com/publisher/verify#token=abc'});assert.equal(command.input.FromEmailAddress,'hello@scoopbwire.com');assert.deepEqual(command.input.Destination.ToAddresses,['a@example.com']);assert.match(command.input.Content.Simple.Body.Text.Data,/#token=abc/)});
+test('SES mailer sends the verified sender and token link',async()=>{let command;const mailer=createSesMailer({region:'us-west-2',from:'hello@scoopbwire.com',client:{send:async c=>{command=c}}});await mailer({email:'a@example.com',url:'https://scoopbwire.com/publisher/verify#token=abc'});assert.equal(command.input.FromEmailAddress,'hello@scoopbwire.com');assert.deepEqual(command.input.Destination.ToAddresses,['a@example.com']);assert.match(command.input.Content.Simple.Body.Text.Data,/#token=abc/);assert.match(command.input.Content.Simple.Body.Html.Data,/https:\/\/scoopbwire\.com\/assets\/scoop-b-logo\.png/);assert.match(command.input.Content.Simple.Body.Html.Data,/href="https:\/\/scoopbwire\.com\/publisher\/verify#token=abc"/);assert.match(command.input.Content.Simple.Body.Html.Data,/15 minutes/);assert.equal(command.input.Content.Simple.Body.Html.Charset,'UTF-8')});
 
 test('public sessions use Secure cookies and request rate limits do not send extra mail',async t=>{
  const dir=mkdtempSync(path.join(tmpdir(),'scoop-auth-')),databasePath=path.join(dir,'db');let emails=[],handler;const base='https://scoopbwire.com';const server=createServer((req,res)=>handler(req,res));await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin=`http://127.0.0.1:${server.address().port}`;handler=createPublisherAuthHandler({databasePath,baseUrl:base,sendEmail:async m=>emails.push(m)});t.after(async()=>{await new Promise(r=>server.close(r));handler.close();rmSync(dir,{recursive:true,force:true})});
@@ -58,5 +58,7 @@ test('main server routes the live signup and verification script to passwordless
  const {createApp}=await import('../server.js');const dir=mkdtempSync(path.join(tmpdir(),'scoop-auth-app-')),articleDb=path.join(dir,'articles.db'),publisherDb=path.join(dir,'publishers.db');
  const db=new DatabaseSync(articleDb);db.exec('CREATE TABLE article_sports(article_id INTEGER,sport TEXT);CREATE TABLE article_teams(article_id INTEGER,sport TEXT,team TEXT);');db.close();
  const handler=createPublisherAuthHandler({databasePath:publisherDb,baseUrl:'http://127.0.0.1:3000',sendEmail:async()=>{}});const server=createApp(articleDb,{publisherHandler:handler});await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true})});
- const base=`http://127.0.0.1:${server.address().port}`;let r=await fetch(base+'/publisher/register');assert.equal(r.status,200);assert.match(await r.text(),/action="\/publisher\/request-link"/);r=await fetch(base+'/publisher-verify.js');assert.equal(r.status,200);assert.match(await r.text(),/history\.replaceState/);
+ const base=`http://127.0.0.1:${server.address().port}`;let r=await fetch(base+'/publisher/register');assert.equal(r.status,200);assert.match(await r.text(),/action="\/publisher\/request-link"/);r=await fetch(base+'/publisher-verify.js');assert.equal(r.status,200);assert.match(await r.text(),/history\.replaceState/);r=await fetch(base+'/assets/scoop-b-logo.png');assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/image\/png/);assert.ok((await r.arrayBuffer()).byteLength>100); 
 });
+
+test('email template escapes links in HTML while preserving plain-text fallback',()=>{const url='https://example.com/?a=1&b=<tag>#token=abc';const {html,text}=renderSignInEmail(url);assert.ok(text.includes(url));assert.ok(html.includes('a=1&amp;b=&lt;tag&gt;#token=abc'));assert.ok(!html.includes('b=<tag>'));});
