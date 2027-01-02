@@ -10,13 +10,13 @@ export function publicAddress(address) {
  try {let ip=ipaddr.parse(address);if(ip.kind()==='ipv6'&&ip.isIPv4MappedAddress())ip=ip.toIPv4Address();return ip.range()==='unicast';} catch{return false;}
 }
 // Pin a validated DNS answer to the connection. Redirects are never followed.
-export async function fetchFeed(url, {resolve=lookup}={}) {
+export async function fetchFeed(url, {resolve=lookup,request=https.request}={}) {
  const target=new URL(url);
  if(target.protocol!=='https:' || target.username || target.password || (target.port && target.port!=='443') || net.isIP(target.hostname.replace(/^\[|\]$/g,''))) throw Error('Feed URL must use a public HTTPS hostname on port 443');
  let dnsTimer;const addresses=await Promise.race([resolve(target.hostname,{all:true,verbatim:true}),new Promise((_,reject)=>{dnsTimer=setTimeout(()=>reject(Error('Feed DNS lookup timed out')),10000)})]).finally(()=>clearTimeout(dnsTimer));
  if(!addresses.length||addresses.some(({address})=>!publicAddress(address)))throw Error('Feed hostname resolves to a non-public address');
  return new Promise((ok,fail)=>{
-  const req=https.request(target,{method:'GET',headers:{'Accept':'application/rss+xml, application/atom+xml, application/xml, text/xml','User-Agent':'ScoopBWireFeedImporter/1.0'},lookup(_host,_options,callback){callback(null,addresses[0].address,addresses[0].family)}},res=>{
+  const req=request(target,{method:'GET',headers:{'Accept':'application/rss+xml, application/atom+xml, application/xml, text/xml','User-Agent':'ScoopBWireFeedImporter/1.0'},lookup(_host,options,callback){const pinned=addresses[0];if(options?.all)callback(null,[{address:pinned.address,family:pinned.family}]);else callback(null,pinned.address,pinned.family)}},res=>{
    if(res.statusCode!==200){res.resume();fail(Error(`Feed returned HTTP ${res.statusCode}`));return;}
    let size=0,parts=[];res.on('data',chunk=>{size+=chunk.length;if(size>limit){req.destroy(Error('Feed is too large'));return;}parts.push(chunk)});res.on('end',()=>ok(Buffer.concat(parts).toString('utf8')));res.on('error',fail);
   });const deadline=setTimeout(()=>req.destroy(Error('Feed request timed out')),15000);req.on('close',()=>clearTimeout(deadline));req.setTimeout(10000,()=>req.destroy(Error('Feed request timed out')));req.on('error',fail);req.end();

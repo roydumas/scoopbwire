@@ -4,6 +4,8 @@ import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { createPublisherService, isTestStripeKey } from './publisher-service.js';
 import { publisherSignupPage } from './publisher-signup.js';
 import { publisherAccountPage } from './publisher-account.js';
+import {createEditorialStore} from './editorial-store.js';
+import {editorialQueuePage,editorialStoryPage} from './editorial-pages.js';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -27,12 +29,14 @@ export function createSesMailer({region='us-west-2',from='hello@scoopbwire.com',
  return async ({email,url})=>{const {text,html}=renderSignInEmail(url);return client.send(new SendEmailCommand({FromEmailAddress:from,Destination:{ToAddresses:[email]},Content:{Simple:{Subject:{Data:'Your Scoop B Wire sign-in link',Charset:'UTF-8'},Body:{Text:{Data:text,Charset:'UTF-8'},Html:{Data:html,Charset:'UTF-8'}}}}}));};
 }
 
-export function createPublisherAuthHandler({databasePath,baseUrl,sendEmail,clock=()=>Date.now(),billing=null,feedImportsEnabled=false}){
+export function createPublisherAuthHandler({databasePath,baseUrl,sendEmail,clock=()=>Date.now(),billing=null,feedImportsEnabled=false,editorialOptions=null}){
  const base=new URL(baseUrl);
  const local=base.protocol==='http:'&&['localhost','127.0.0.1'].includes(base.hostname);
  if((base.protocol!=='https:'&&!local)||base.username||base.password||base.pathname!=='/'||base.search||base.hash)throw Error('Publisher base URL must be an HTTPS origin or localhost');
  if(typeof sendEmail!=='function')throw Error('Email delivery is required');
  const secure=!local;
+ const reviewers=new Set((editorialOptions?.reviewerEmails||[]).map(x=>String(x).trim().toLowerCase()).filter(Boolean));
+ if(editorialOptions && (!editorialOptions.archivePath||!reviewers.size||[...reviewers].some(x=>!validEmail(x))))throw Error('Editorial review requires an archive and valid administrator email');
  if(billing && (!billing.stripeClient && !isTestStripeKey(billing.stripeSecret) || !/^whsec_/.test(billing.webhookSecret||'')))throw Error('Billing requires a Stripe test key and test webhook secret');
  if(feedImportsEnabled&&!billing)throw Error('Feed imports require test billing');
  const service=createPublisherService({databasePath,baseUrl:base.origin,accountOnly:!billing,stripeSecret:billing?.stripeSecret,webhookSecret:billing?.webhookSecret,stripeClient:billing?.stripeClient});
@@ -43,6 +47,8 @@ export function createPublisherAuthHandler({databasePath,baseUrl,sendEmail,clock
  CREATE TABLE IF NOT EXISTS publisher_auth_attempts(scope TEXT NOT NULL,created_at INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS publisher_auth_attempts_scope_time ON publisher_auth_attempts(scope,created_at);
  CREATE TABLE IF NOT EXISTS publisher_feed_items(id INTEGER PRIMARY KEY,publisher_id INTEGER NOT NULL,source_url TEXT NOT NULL,title TEXT NOT NULL,excerpt TEXT NOT NULL DEFAULT '',content_html TEXT NOT NULL DEFAULT '',published_at TEXT,imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,status TEXT NOT NULL DEFAULT 'pending',UNIQUE(publisher_id,source_url));`);
+ const editorial=editorialOptions?createEditorialStore({databasePath,archivePath:editorialOptions.archivePath}):null;
+ const isReviewer=user=>!!editorial && reviewers.has(user.email.toLowerCase());
  const cookieAttrs=`Path=/publisher; HttpOnly; SameSite=Lax${secure?'; Secure':''}`;
  const subject=id=>`email:${id}`;
  function current(req){const raw=getSessionCookie(req);return raw?db.prepare('SELECT u.id,u.email,s.csrf FROM publisher_auth_sessions s JOIN publisher_auth_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?').get(hash(raw),clock()):null}
@@ -78,6 +84,23 @@ export function createPublisherAuthHandler({databasePath,baseUrl,sendEmail,clock
     service.createAccount(subject(user.id));const sid=token(),csrf=token();db.prepare('DELETE FROM publisher_auth_sessions WHERE expires_at<?').run(now);db.prepare('INSERT INTO publisher_auth_sessions VALUES(?,?,?,?)').run(hash(sid),user.id,csrf,now+7*86400000);res.setHeader('Set-Cookie',`publisher_auth=${sid}; ${cookieAttrs}; Max-Age=604800`);redirect(res,'/publisher');return true;
    }
    const user=current(req);if(!user){redirect(res,'/publisher/login');return true}
+   if(u.pathname==='/publisher/review' || u.pathname.startsWith('/publisher/review/')){
+    if(!isReviewer(user)){send(res,403,page('Access denied','<p>Editorial review is restricted to site administrators.</p>'));return true}
+    const match=u.pathname.match(/^\/publisher\/review\/(\d+)$/);const id=match?Number(match[1]):null;
+    if(req.method==='GET' && u.pathname==='/publisher/review'){
+     const status=['pending','published','rejected','unpublished'].includes(u.searchParams.get('status'))?u.searchParams.get('status'):'pending';
+     const requested=Number(u.searchParams.get('page')||1),pageNumber=Number.isSafeInteger(requested)&&requested>0&&requested<=100000?requested:1;
+     send(res,200,editorialQueuePage({status,...editorial.list(status,pageNumber)}));return true;
+    }
+    if(req.method==='GET'&&id){const item=editorial.getItem(id);if(!item){send(res,404,page('Not found','<p>Story not found.</p>'));return true}let duplicate=editorial.getDuplicate(item.source_url);if(duplicate?.kind==='publisher'&&duplicate.id===id)duplicate=null;send(res,200,editorialStoryPage({item,csrf:user.csrf,duplicate,publication:editorial.getPublication(id)}));return true}
+    if(req.method==='POST'&&id){
+     if(!validOrigin(req,base)){send(res,403,page('Request rejected','<p>Please try again.</p>'));return true}
+     const fields=await form(req);if(fields.get('csrf')!==user.csrf){send(res,403,page('Request rejected','<p>Please refresh the page and try again.</p>'));return true}
+     try{if(fields.get('action')==='publish'){const item=editorial.getItem(id);if(!item)throw Error('Story not found');let active=false;try{active=!!editorialOptions.isSubscriptionActive && await editorialOptions.isSubscriptionActive({id:item.publisher_id,stripe_customer_id:item.stripe_customer_id,stripe_subscription_id:item.stripe_subscription_id})}catch{throw Error('Unable to verify publisher subscription; try again later')}if(!active)throw Error('Publisher subscription must be active before publishing')}editorial.decide({id,action:fields.get('action'),actor:user.email,title:fields.get('title'),sport:fields.get('sport'),team:fields.get('team'),note:fields.get('note')});redirect(res,'/publisher/review');return true}
+     catch(err){const allowed=['This source is already published','Story status has changed; refresh and try again','Choose a supported sport','Choose a sport before entering a team','Title must be 1–500 characters','Publisher must have a publication name before publishing','Publisher subscription must be active before publishing','Unable to verify publisher subscription; try again later','Invalid review decision','Story not found'];const message=allowed.includes(err.message)?err.message:'Unable to save the review decision';send(res,400,page('Unable to save review',`<p>${escape(message)}</p><p><a href="/publisher/review/${id}">Return to story</a></p>`));return true}
+    }
+    send(res,404,page('Not found','<p>Page not found.</p>'));return true;
+   }
    const account=service.getAccount(subject(user.id));if(!account)throw Error('Publisher account unavailable');
    if(req.method==='POST'){
     if(!validOrigin(req,base)){send(res,403,page('Request rejected','<p>Please try again.</p>'));return true}const f=await form(req);if(f.get('csrf')!==user.csrf){send(res,403,page('Request rejected','<p>Please refresh the page and try again.</p>'));return true}
@@ -89,10 +112,10 @@ export function createPublisherAuthHandler({databasePath,baseUrl,sendEmail,clock
    if(req.method==='GET'&&['/publisher/billing','/publisher/checkout-return'].includes(u.pathname)){redirect(res,u.pathname.endsWith('checkout-return')?'/publisher?billing=return':'/publisher?billing=canceled');return true}
    if(req.method==='GET'&&u.pathname==='/publisher'){
     const queued=feedImportsEnabled?db.prepare('SELECT title,source_url,status FROM publisher_feed_items WHERE publisher_id=? ORDER BY imported_at DESC,id DESC LIMIT 30').all(account.id):[];
-    send(res,200,publisherAccountPage({user,account,saved:u.searchParams.get('saved')==='1',billingEnabled:!!billing,feedImportsEnabled,queued,billingReturn:u.searchParams.get('billing')||''}));return true;
+    send(res,200,publisherAccountPage({user,account,saved:u.searchParams.get('saved')==='1',billingEnabled:!!billing,feedImportsEnabled,queued,billingReturn:u.searchParams.get('billing')||'',reviewEnabled:isReviewer(user)}));return true;
    }
    send(res,404,page('Not found','<p>Page not found.</p>'));return true;
   }catch(e){console.error('Publisher request failed:',e.message);send(res,400,page('Unable to continue','<p>Please check your information and try again.</p><p><a href="/publisher">Return to publisher account</a></p>'));return true}
  }
- handle.close=()=>{try{service.close()}finally{db.close()}};return handle;
+ handle.close=()=>{try{editorial?.close()}finally{try{service.close()}finally{db.close()}}};return handle;
 }
