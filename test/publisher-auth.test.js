@@ -1,0 +1,55 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {createPublisherAuthHandler,createSesMailer} from '../publisher-auth.js';
+
+test('email links create and restore publisher accounts once, with secure request checks',async t=>{
+ const dir=mkdtempSync(path.join(tmpdir(),'scoop-auth-')),dbPath=path.join(dir,'publishers.db');let handler,now=1000000,emails=[];
+ const server=createServer((req,res)=>handler(req,res));await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;
+ handler=createPublisherAuthHandler({databasePath:dbPath,baseUrl:base,clock:()=>now,sendEmail:async m=>emails.push(m)});
+ t.after(async()=>{await new Promise(r=>server.close(r));handler.close();rmSync(dir,{recursive:true,force:true})});
+ const post=(url,data,options={})=>fetch(base+url,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',origin:base,...options.headers},body:new URLSearchParams(data),redirect:'manual'});
+ const get=url=>fetch(base+url,{redirect:'manual'});
+ let r=await get('/publisher/register');let html=await r.text();assert.match(html,/action="\/publisher\/request-link"/);assert.doesNotMatch(html,/id="signup-demo-form"/);assert.doesNotMatch(html,/No verification message will be sent/);
+ r=await post('/publisher/request-link',{email:'Author@Example.com'},{headers:{origin:'https://evil.example'}});assert.equal(r.status,403);assert.equal(emails.length,0);
+ r=await post('/publisher/request-link',{email:'Author@Example.com'});assert.equal(r.status,200);assert.equal(emails[0].email,'author@example.com');const url=new URL(emails[0].url);assert.equal(url.origin,base);assert.equal(url.pathname,'/publisher/verify');assert.match(url.hash,/^#token=[a-f0-9]{64}$/);const secret=new URLSearchParams(url.hash.slice(1)).get('token');
+ const db=new DatabaseSync(dbPath,{readOnly:true});assert.equal(db.prepare('SELECT count(*) n FROM publisher_auth_users').get().n,0);assert.notEqual(db.prepare('SELECT token_hash FROM publisher_auth_tokens').get().token_hash,secret);db.close();
+ assert.equal((await get('/publisher/verify')).status,200);assert.equal((await get('/publisher/verify')).status,200);
+ r=await post('/publisher/verify',{token:secret},{headers:{origin:'https://evil.example'}});assert.equal(r.status,403);
+ r=await post('/publisher/verify',{token:secret});assert.equal(r.status,303);assert.equal(r.headers.get('location'),'/publisher');const cookie=r.headers.get('set-cookie');assert.match(cookie,/HttpOnly/);assert.match(cookie,/SameSite=Lax/);assert.match(cookie,/Path=\/publisher/);
+ r=await post('/publisher/verify',{token:secret});assert.equal(r.status,400);
+ r=await fetch(base+'/publisher',{headers:{cookie}});html=await r.text();assert.match(html,/author@example.com/);const csrf=html.match(/name="csrf" value="([a-f0-9]+)"/)[1];
+ r=await post('/publisher/profile',{csrf,displayName:'My Publication',feeds:'https://example.com/feed'},{headers:{cookie}});assert.equal(r.status,303);
+ r=await post('/publisher/profile',{csrf:'wrong',displayName:'Bad'},{headers:{cookie}});assert.equal(r.status,403);
+ r=await post('/publisher/logout',{csrf},{headers:{cookie}});assert.equal(r.status,303);r=await fetch(base+'/publisher',{headers:{cookie},redirect:'manual'});assert.equal(r.status,303);
+ await post('/publisher/request-link',{email:'author@example.com'});let next=new URLSearchParams(new URL(emails.at(-1).url).hash.slice(1)).get('token');r=await post('/publisher/verify',{token:next});assert.equal(r.status,303);
+ await post('/publisher/request-link',{email:'expired@example.com'});next=new URLSearchParams(new URL(emails.at(-1).url).hash.slice(1)).get('token');now+=900001;r=await post('/publisher/verify',{token:next});assert.equal(r.status,400);
+});
+
+test('SES mailer sends the verified sender and token link',async()=>{let command;const mailer=createSesMailer({region:'us-west-2',from:'hello@scoopbwire.com',client:{send:async c=>{command=c}}});await mailer({email:'a@example.com',url:'https://scoopbwire.com/publisher/verify#token=abc'});assert.equal(command.input.FromEmailAddress,'hello@scoopbwire.com');assert.deepEqual(command.input.Destination.ToAddresses,['a@example.com']);assert.match(command.input.Content.Simple.Body.Text.Data,/#token=abc/)});
+
+test('public sessions use Secure cookies and request rate limits do not send extra mail',async t=>{
+ const dir=mkdtempSync(path.join(tmpdir(),'scoop-auth-')),databasePath=path.join(dir,'db');let emails=[],handler;const base='https://scoopbwire.com';const server=createServer((req,res)=>handler(req,res));await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin=`http://127.0.0.1:${server.address().port}`;handler=createPublisherAuthHandler({databasePath,baseUrl:base,sendEmail:async m=>emails.push(m)});t.after(async()=>{await new Promise(r=>server.close(r));handler.close();rmSync(dir,{recursive:true,force:true})});
+ const post=(url,data)=>fetch(origin+url,{method:'POST',headers:{origin:base,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(data),redirect:'manual'});
+ for(let i=0;i<4;i++)assert.equal((await post('/publisher/request-link',{email:'test@example.com'})).status,200);assert.equal(emails.length,3);
+ let tok=new URLSearchParams(new URL(emails[0].url).hash.slice(1)).get('token');const r=await post('/publisher/verify',{token:tok});assert.equal(r.status,303);assert.match(r.headers.get('set-cookie'),/; Secure/);
+});
+
+test('delivery failures do not leave a usable sign-in token',async t=>{
+ const dir=mkdtempSync(path.join(tmpdir(),'scoop-auth-')),databasePath=path.join(dir,'db');let handler;
+ const server=createServer((req,res)=>handler(req,res));await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;
+ handler=createPublisherAuthHandler({databasePath,baseUrl:base,sendEmail:async()=>{throw Error('provider unavailable')}});
+ t.after(async()=>{await new Promise(r=>server.close(r));handler.close();rmSync(dir,{recursive:true,force:true})});
+ const r=await fetch(base+'/publisher/request-link',{method:'POST',headers:{origin:base,'content-type':'application/x-www-form-urlencoded'},body:'email=author%40example.com'});assert.equal(r.status,503);
+ const db=new DatabaseSync(databasePath,{readOnly:true});assert.equal(db.prepare('SELECT count(*) n FROM publisher_auth_tokens').get().n,0);db.close();
+});
+
+test('a link can be consumed only once under concurrent confirmation',async t=>{
+ const dir=mkdtempSync(path.join(tmpdir(),'scoop-auth-')),databasePath=path.join(dir,'db');let mail,handler;const server=createServer((req,res)=>handler(req,res));await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;handler=createPublisherAuthHandler({databasePath,baseUrl:base,sendEmail:async m=>{mail=m}});t.after(async()=>{await new Promise(r=>server.close(r));handler.close();rmSync(dir,{recursive:true,force:true})});
+ const post=(route,data)=>fetch(base+route,{method:'POST',headers:{origin:base,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams(data),redirect:'manual'});
+ await post('/publisher/request-link',{email:'race@example.com'});const secret=new URLSearchParams(new URL(mail.url).hash.slice(1)).get('token');const responses=await Promise.all([post('/publisher/verify',{token:secret}),post('/publisher/verify',{token:secret})]);assert.deepEqual(responses.map(r=>r.status).sort(),[303,400]);
+});

@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createLocalPublisherHandler } from './publisher-local.js';
+import { createPublisherAuthHandler, createSesMailer } from './publisher-auth.js';
 import { isTestStripeKey } from './publisher-service.js';
 import { importPublisherFeeds } from './publisher-feed-worker.js';
 import Stripe from 'stripe';
@@ -29,7 +30,7 @@ const videos = [
 const videoSection = () => `<section class="videos" aria-labelledby="videos-title"><div class="videos-heading"><div><p class="eyebrow">Watch Scoop B</p><h2 id="videos-title">Videos</h2></div><a href="https://www.youtube.com/c/ScoopBTV" target="_blank" rel="noopener noreferrer">More videos</a></div><div class="video-layout"><div class="video-main"><iframe id="video-player" src="https://www.youtube-nocookie.com/embed/${videos[0].id}" title="${escape(videos[0].title)}" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe><p id="video-title">${escape(videos[0].title)}</p></div><div class="video-list" aria-label="Scoop B video playlist">${videos.map((v,i)=>`<a class="video-choice ${i===0?'selected':''}" href="https://www.youtube.com/watch?v=${v.id}" data-video-id="${v.id}" data-video-title="${escape(v.title)}" ${i===0?'aria-current="true"':''}><img src="https://i.ytimg.com/vi/${v.id}/mqdefault.jpg" alt="" loading="lazy"><span>${escape(v.title)}</span></a>`).join('')}</div></div></section>`;
 const socials = [ ['Instagram','https://www.instagram.com/scoopb'], ['X','https://twitter.com/scoopb'], ['Facebook','https://www.facebook.com/ScoopB/'], ['YouTube','https://www.youtube.com/c/ScoopBTV'], ['TikTok','https://www.tiktok.com/@scoop_b'], ['LinkedIn','https://www.linkedin.com/in/scoopb'] ];
 const socialLinks = socials.map(([name,url]) => `<a href="${url}" target="_blank" rel="noopener noreferrer" aria-label="Scoop B on ${name}">${name}</a>`).join('');
-const shell = (body,title='Latest Sports News',canonical='') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)} | Scoop B Wire</title>${canonical?`<link rel="canonical" href="${escape(canonical)}">`:''}<link rel="stylesheet" href="/style.css"><script src="/feed.js" defer></script></head><body><header><div class="top"><a class="logo" href="/">SCOOP <b>B</b> <span>WIRE</span></a><div class="top-right"><p>SPORTS. CULTURE. CONVERSATION.</p><div class="site-links" aria-label="Site information"><a href="/about">About</a><a href="/contact">Contact</a></div></div></div></header>${body}<footer>${process.env.PUBLISHER_PREVIEW==='1'?'<p><a class="source" href="/publisher">Publisher account</a></p>':''}<div class="footer-links"><a href="/about">About</a><a href="/contact">Contact</a></div><div class="socials"><span>Follow Scoop B</span>${socialLinks}</div><p>Scoop B Wire · Reporting from Scoop B and contributing publishers</p></footer></body></html>`;
+const shell = (body,title='Latest Sports News',canonical='') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)} | Scoop B Wire</title>${canonical?`<link rel="canonical" href="${escape(canonical)}">`:''}<link rel="stylesheet" href="/style.css"><script src="/feed.js" defer></script></head><body><header><div class="top"><a class="logo" href="/">SCOOP <b>B</b> <span>WIRE</span></a><div class="top-right"><p>SPORTS. CULTURE. CONVERSATION.</p><div class="site-links" aria-label="Site information"><a href="/about">About</a><a href="/contact">Contact</a><a href="/publisher/register">Publishers</a></div></div></div></header>${body}<footer>${process.env.PUBLISHER_PREVIEW==='1'?'<p><a class="source" href="/publisher">Publisher account</a></p>':''}<div class="footer-links"><a href="/about">About</a><a href="/contact">Contact</a></div><div class="socials"><span>Follow Scoop B</span>${socialLinks}</div><p>Scoop B Wire · Reporting from Scoop B and contributing publishers</p></footer></body></html>`;
 const send = (res,status,body,type='text/html; charset=utf-8') => {res.writeHead(status,{'Content-Type':type,'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; img-src 'self' https:; style-src 'self'; frame-src https://www.youtube-nocookie.com; base-uri 'none'; frame-ancestors 'none'"});res.end(body)};
 
 export function createApp(databasePath=dbPath, {publisherHandler=null}={}) {
@@ -41,6 +42,7 @@ export function createApp(databasePath=dbPath, {publisherHandler=null}={}) {
  const server=createServer(async (req,res)=>{try {
   const u=new URL(req.url,'http://localhost');
   if(u.pathname==='/signup-demo.css') return send(res,200,readFileSync(path.join(root,'public','signup-demo.css')),'text/css; charset=utf-8');
+  if(u.pathname==='/publisher-verify.js') return send(res,200,readFileSync(path.join(root,'public','publisher-verify.js')),'text/javascript; charset=utf-8');
   if(u.pathname==='/signup-demo.js') return send(res,200,readFileSync(path.join(root,'public','signup-demo.js')),'text/javascript; charset=utf-8');
   if(u.pathname==='/publisher/demo') {if(req.method!=='GET') return send(res,405,'Demo only. No message was sent.','text/plain; charset=utf-8'); return send(res,200,publisherSignupPage({sms:process.env.PUBLISHER_DEMO_SMS==='1',loginAvailable:!!publisherHandler}));}
   if(publisherHandler && await publisherHandler(req,res)) return;
@@ -90,6 +92,13 @@ export function createApp(databasePath=dbPath, {publisherHandler=null}={}) {
 }
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
  let port=Number(process.env.PORT||3000),publisherHandler=null,publisherTimer=null,working=false;
+ if(process.env.PUBLISHER_AUTH_ENABLED==='1' && process.env.PUBLISHER_PREVIEW==='1')throw Error('Publisher auth and local preview cannot both be enabled');
+ if(process.env.PUBLISHER_AUTH_ENABLED==='1') {
+  const databasePath=process.env.PUBLISHER_DB_PATH||path.join(root,'data','publishers.sqlite3');
+  const baseUrl=process.env.PUBLISHER_BASE_URL;
+  if(!baseUrl)throw Error('PUBLISHER_BASE_URL is required');
+  publisherHandler=createPublisherAuthHandler({databasePath,baseUrl,sendEmail:createSesMailer({region:process.env.AWS_REGION||'us-west-2',from:process.env.PUBLISHER_EMAIL_FROM||'hello@scoopbwire.com'})});
+ }
  if(process.env.PUBLISHER_PREVIEW==='1') {
   const stripeSecret=process.env.STRIPE_TEST_SECRET_KEY,webhookSecret=process.env.STRIPE_TEST_WEBHOOK_SECRET;
   if(!isTestStripeKey(stripeSecret)||!webhookSecret)throw Error('Publisher preview requires STRIPE_TEST_SECRET_KEY and STRIPE_TEST_WEBHOOK_SECRET');
