@@ -46,6 +46,7 @@ export function createApp(databasePath=dbPath, {publisherHandler=null,publisherD
   const u=new URL(req.url,'http://localhost');
   if(u.pathname==='/assets/scoop-b-logo.png') return send(res,200,readFileSync(path.join(root,'public','assets','scoop-b-logo.png')),'image/png');
   if(u.pathname==='/signup-demo.css') return send(res,200,readFileSync(path.join(root,'public','signup-demo.css')),'text/css; charset=utf-8');
+  if(u.pathname==='/editorial-review.js') return send(res,200,readFileSync(path.join(root,'public','editorial-review.js')),'text/javascript; charset=utf-8');
   if(u.pathname==='/editorial-review.css') return send(res,200,readFileSync(path.join(root,'public','editorial-review.css')),'text/css; charset=utf-8');
   if(u.pathname==='/publisher-account.css') return send(res,200,readFileSync(path.join(root,'public','publisher-account.css')),'text/css; charset=utf-8');
   if(u.pathname==='/publisher-verify.js') return send(res,200,readFileSync(path.join(root,'public','publisher-verify.js')),'text/javascript; charset=utf-8');
