@@ -9,7 +9,7 @@ export const isTestStripeKey = key => typeof key === 'string' && /^(?:sk|rk)_tes
 export function createPublisherService({databasePath, stripeSecret, webhookSecret, baseUrl, stripeClient, accountOnly=false}) {
   const base = new URL(baseUrl);
   if (base.protocol !== 'https:' && !(base.protocol === 'http:' && ['localhost','127.0.0.1'].includes(base.hostname))) throw new Error('Base URL must be HTTPS or local development HTTP');
-  if (!stripeClient && !isTestStripeKey(stripeSecret) && !accountOnly) throw new Error('A Stripe test secret key is required');
+  if ((stripeSecret && !isTestStripeKey(stripeSecret)) || (!stripeClient && !stripeSecret && !accountOnly)) throw new Error('A Stripe test secret key is required');
   const stripe = stripeClient || (stripeSecret ? new Stripe(stripeSecret) : null);
   const db = new DatabaseSync(databasePath);
   db.exec(`PRAGMA foreign_keys=ON;
