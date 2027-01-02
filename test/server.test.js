@@ -69,7 +69,7 @@ test('about and contact pages are linked and contact uses the original form',asy
  const home=await (await fetch(base+'/')).text();
  assert.match(home,/href="\/about"/);assert.match(home,/href="\/contact"/);
  const about=await fetch(base+'/about');assert.equal(about.status,200);
- assert.match(await about.text(),/About Brandon “Scoop B” Robinson/);
+ const aboutHtml=await about.text();assert.match(aboutHtml,/About Brandon “Scoop B” Robinson/);assert.match(aboutHtml,/https:\/\/scoopb\.com\/wp-content\/uploads\/2023\/11\/image\.png/);assert.match(aboutHtml,/alt="Brandon Scoop B Robinson holding a basketball"/);
  const contact=await fetch(base+'/contact');assert.equal(contact.status,200);
  const html=await contact.text();assert.match(html,/https:\/\/scoopb\.com\/#section_contact/);
  assert.doesNotMatch(html,/mailto:hello@scoopbwire\.com/);
