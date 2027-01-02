@@ -76,7 +76,7 @@ export function createPublisherService({databasePath, stripeSecret, webhookSecre
     if(!stripe) throw new Error('Subscriptions are not available yet');
     if(!webhookSecret) throw new Error('Stripe webhook secret is required');
     const event=stripe.webhooks.constructEvent(body,signature,webhookSecret);
-    if(event.livemode!==false) throw new Error('Only Stripe test-mode events are accepted');
+    if(event.livemode!==false) {const error=new Error('Only Stripe test-mode events are accepted');error.code='STRIPE_LIVE_EVENT';throw error;}
     const obj=event.data.object;
     let subscriptionId;
     if(event.type.startsWith('customer.subscription.')) subscriptionId=obj.id;
@@ -84,7 +84,7 @@ export function createPublisherService({databasePath, stripeSecret, webhookSecre
     else return false;
     if(!subscriptionId) return false;
     const subscription=await stripe.subscriptions.retrieve(subscriptionId);
-    if(subscription.livemode!==false) throw new Error('Only test-mode subscriptions are accepted');
+    if(subscription.livemode!==false) {const error=new Error('Only test-mode subscriptions are accepted');error.code='STRIPE_LIVE_EVENT';throw error;}
     const publisherId=subscription.metadata?.publisher_id, customer=typeof subscription.customer==='string'?subscription.customer:subscription.customer?.id;
     if(!/^\d+$/.test(publisherId||'')||!customer) return false;
     const account=db.prepare('SELECT * FROM publisher_accounts WHERE id=? AND stripe_customer_id=?').get(Number(publisherId),customer);

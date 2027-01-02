@@ -59,7 +59,7 @@ export function createPublisherAuthHandler({databasePath,baseUrl,sendEmail,clock
     if(!billing || req.method!=='POST'){send(res,404,page('Not found','<p>Page not found.</p>'));return true}
     let size=0,parts=[];for await(const chunk of req){size+=chunk.length;if(size>1048576){res.writeHead(413,{'Cache-Control':'no-store'});res.end();return true}parts.push(chunk)}
     try{await service.handleWebhook(Buffer.concat(parts),req.headers['stripe-signature']);res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'});res.end('ok')}
-    catch(err){const bad=err.type==='StripeSignatureVerificationError'||err.name==='StripeSignatureVerificationError'||/Only test-mode/.test(err.message);console.error(bad?'Stripe webhook rejected':'Stripe webhook processing failed');res.writeHead(bad?400:500,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'});res.end(bad?'Invalid webhook':'Webhook processing failed')}
+    catch(err){const bad=err.type==='StripeSignatureVerificationError'||err.name==='StripeSignatureVerificationError'||err.code==='STRIPE_LIVE_EVENT';console.error(bad?'Stripe webhook rejected':'Stripe webhook processing failed');res.writeHead(bad?400:500,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'});res.end(bad?'Invalid webhook':'Webhook processing failed')}
     return true;
    }
    if(req.method==='GET'&&['/publisher/register','/publisher/login'].includes(u.pathname)){send(res,200,signup());return true}
