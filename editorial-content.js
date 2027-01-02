@@ -1,19 +1,21 @@
 import sanitizeHtml from 'sanitize-html';
 
+const tableCell=(tag,attrs)=>{const safe={};if(tag==='th'&&['row','col','rowgroup','colgroup'].includes(attrs.scope))safe.scope=attrs.scope;for(const key of ['colspan','rowspan'])if(/^[1-9][0-9]?$/.test(attrs[key]||''))safe[key]=attrs[key];return {tagName:tag,attribs:safe}};
+
 // Feed HTML is untrusted; preserve readable structure, not scripts, embeds, images or styles.
-export function sanitizeEditorialHtml(raw) {
+export function sanitizeEditorialHtml(raw,{preserveTables=true}={}) {
  return sanitizeHtml(String(raw||''),{
-  allowedTags:['p','br','h2','h3','h4','strong','b','em','i','blockquote','ul','ol','li','a'],
-  allowedAttributes:{a:['href','title','rel']},
+  allowedTags:['p','br','h2','h3','h4','strong','b','em','i','blockquote','ul','ol','li','a',...(preserveTables?['table','caption','thead','tbody','tfoot','tr','th','td']:[])],
+  allowedAttributes:{a:['href','title','rel'],th:['scope','colspan','rowspan'],td:['colspan','rowspan']},
   allowedSchemes:['https'],
   allowProtocolRelative:false,
-  transformTags:{a:(tag,attrs)=>({tagName:'a',attribs:{...(attrs.href?{href:attrs.href}:{}),...(attrs.title?{title:attrs.title}:{}),rel:'noopener noreferrer nofollow'}})},
+  transformTags:{th:tableCell,td:tableCell,a:(tag,attrs)=>({tagName:'a',attribs:{...(attrs.href?{href:attrs.href}:{}),...(attrs.title?{title:attrs.title}:{}),rel:'noopener noreferrer nofollow'}})},
   disallowedTagsMode:'discard',
   nonTextTags:['script','style','textarea','option','iframe','object','embed','svg','math']
  });
 }
 export const escapeEditorial=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export function articleBodyHtml(content,excerpt) {
- const sanitized=sanitizeEditorialHtml(content);
+export function articleBodyHtml(content,excerpt,options) {
+ const sanitized=sanitizeEditorialHtml(content,options);
  return sanitized.trim()?sanitized:`<p>${escapeEditorial(excerpt||'')}</p>`;
 }
