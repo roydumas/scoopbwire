@@ -65,3 +65,12 @@ test('main server routes the live signup and verification script to passwordless
 test('email template escapes links in HTML while preserving plain-text fallback',()=>{const url='https://example.com/?a=1&b=<tag>#token=abc';const {html,text}=renderSignInEmail(url);assert.ok(text.includes(url));assert.ok(html.includes('a=1&amp;b=&lt;tag&gt;#token=abc'));assert.ok(!html.includes('b=<tag>'));});
 
 test('publisher account escapes user-supplied profile and keeps all profile fields',()=>{const html=publisherAccountPage({user:{email:'editor@example.com',csrf:'csrf-token'},account:{display_name:'<script>bad</script>',avatar_url:'',socials_json:JSON.stringify({instagram:'https://example.com/?a=1&b=2',other:['https://example.com/other']}),feeds_json:JSON.stringify(['https://example.com/feed'])}});assert.doesNotMatch(html,/<script>/);assert.match(html,/&lt;script&gt;bad&lt;\/script&gt;/);assert.match(html,/a=1&amp;b=2/);for(const field of ['displayName','avatarUrl','website','instagram','facebook','x','youtube','tiktok','linkedin','threads','bluesky','twitch','snapchat','otherSocials','feeds'])assert.ok(html.includes(`name="${field}"`),field);assert.match(html,/Automatic imports are coming soon/);assert.match(html,/action="\/publisher\/logout"/)});
+
+test('social fields use accessible Font Awesome icons without external scripts',()=>{
+ const html=publisherAccountPage({user:{email:'editor@example.com',csrf:'csrf-token'},account:{display_name:'Example',avatar_url:'',socials_json:'{}',feeds_json:'[]'}});
+ for(const name of ['website','instagram','facebook','x','youtube','tiktok','linkedin','threads','bluesky','twitch','snapchat']){
+  const label=html.match(new RegExp(`<label for="social-${name}">([\\s\\S]*?)</label>`));
+  assert.ok(label,`${name} label`);assert.match(label[1],/<svg class="social-icon"/);assert.match(label[1],/aria-hidden="true"/);assert.match(label[1],/<span>[^<]+<\/span>/);
+ }
+ assert.match(html,/Icons by/);assert.match(html,/creativecommons.org\/licenses\/by\/4.0/);assert.doesNotMatch(html,/<script/);
+});
