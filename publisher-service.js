@@ -22,6 +22,7 @@ export function createPublisherService({databasePath, stripeSecret, webhookSecre
     );`);
   if (!db.prepare("PRAGMA table_info(publisher_accounts)").all().some(c=>c.name==='checkout_session_id')) db.exec('ALTER TABLE publisher_accounts ADD COLUMN checkout_session_id TEXT');
   if (!db.prepare("PRAGMA table_info(publisher_accounts)").all().some(c=>c.name==='checkout_attempt_key')) db.exec('ALTER TABLE publisher_accounts ADD COLUMN checkout_attempt_key TEXT');
+  if (!db.prepare("PRAGMA table_info(publisher_accounts)").all().some(c=>c.name==='checkout_attempt_mode')) db.exec('ALTER TABLE publisher_accounts ADD COLUMN checkout_attempt_mode TEXT');
   const checkoutLocks=new Map();
   const getAccount = subject => db.prepare('SELECT * FROM publisher_accounts WHERE subject=?').get(subject);
   const httpsUrl = (input, {optional=false}={}) => {
@@ -64,9 +65,17 @@ export function createPublisherService({databasePath, stripeSecret, webhookSecre
       }
       let customer=account.stripe_customer_id;
       if(!customer){const result=await stripe.customers.create({...(email?{email}:{}),metadata:{publisher_id:String(account.id)}},{idempotencyKey:`publisher-customer-${account.id}`});customer=result.id;db.prepare('UPDATE publisher_accounts SET stripe_customer_id=? WHERE id=?').run(customer,account.id);}
+      const params={mode:'subscription',customer,client_reference_id:String(account.id),line_items:[{price_data:{currency:'usd',unit_amount:1999,recurring:{interval:'month'},product_data:{name:'Scoop B Wire Publisher'}},quantity:1}],subscription_data:{metadata:{publisher_id:String(account.id)}},success_url:new URL('/publisher/checkout-return',base).href,cancel_url:new URL('/publisher/billing',base).href};
       let attempt=account.checkout_attempt_key;
-      if(!attempt || account.checkout_session_id){attempt=`publisher-checkout-${account.id}-${randomUUID()}`;db.prepare('UPDATE publisher_accounts SET checkout_attempt_key=?,checkout_session_id=NULL WHERE id=?').run(attempt,account.id);}
-      const session=await stripe.checkout.sessions.create({mode:'subscription',customer,client_reference_id:String(account.id),line_items:[{price_data:{currency:'usd',unit_amount:1999,recurring:{interval:'month'},product_data:{name:'Scoop B Wire Publisher'}},quantity:1}],subscription_data:{metadata:{publisher_id:String(account.id)}},success_url:new URL('/publisher/checkout-return',base).href,cancel_url:new URL('/publisher/billing',base).href},{idempotencyKey:attempt});
+      // An older attempt may have succeeded at Stripe before its session ID was saved.
+      // Retry it unchanged first; replace it only after the specific validation failure.
+      if(attempt && !account.checkout_attempt_mode && !account.checkout_session_id){
+        try{const previous=await stripe.checkout.sessions.create(params,{idempotencyKey:attempt});db.prepare('UPDATE publisher_accounts SET checkout_session_id=? WHERE id=?').run(previous.id,account.id);return previous;}
+        catch(err){if(err.type!=='StripeInvalidRequestError'||!/product tax code is missing/i.test(err.message)||!/Managed Payments/i.test(err.message))throw err;attempt=null;}
+      }
+      if(!attempt || account.checkout_session_id){attempt=`publisher-checkout-${account.id}-${randomUUID()}`;db.prepare("UPDATE publisher_accounts SET checkout_attempt_key=?,checkout_attempt_mode='test_standard_v1',checkout_session_id=NULL WHERE id=?").run(attempt,account.id);}
+      // All callers use a Stripe test client. Live payment behavior is intentionally unspecified.
+      const session=await stripe.checkout.sessions.create({...params,managed_payments:{enabled:false}},{idempotencyKey:attempt});
       db.prepare('UPDATE publisher_accounts SET checkout_session_id=? WHERE id=?').run(session.id,account.id);
       return session;
     })();checkoutLocks.set(subject,work);try{return await work}finally{checkoutLocks.delete(subject)}
