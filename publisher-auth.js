@@ -3,6 +3,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { createPublisherService } from './publisher-service.js';
 import { publisherSignupPage } from './publisher-signup.js';
+import { publisherAccountPage } from './publisher-account.js';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -71,11 +72,10 @@ export function createPublisherAuthHandler({databasePath,baseUrl,sendEmail,clock
    if(req.method==='POST'){
     if(!validOrigin(req,base)){send(res,403,page('Request rejected','<p>Please try again.</p>'));return true}const f=await form(req);if(f.get('csrf')!==user.csrf){send(res,403,page('Request rejected','<p>Please refresh the page and try again.</p>'));return true}
     if(u.pathname==='/publisher/logout'){db.prepare('DELETE FROM publisher_auth_sessions WHERE token_hash=?').run(hash(getSessionCookie(req)));res.setHeader('Set-Cookie',`publisher_auth=; ${cookieAttrs}; Max-Age=0`);redirect(res,'/publisher/login');return true}
-    if(u.pathname==='/publisher/profile'){const socials={};for(const k of ['website','instagram','facebook','x','youtube','tiktok','linkedin','threads','bluesky','twitch','snapchat'])socials[k]=f.get(k)||'';socials.other=String(f.get('otherSocials')||'').split(/\r?\n/).map(v=>v.trim()).filter(Boolean);service.updateProfile(subject(user.id),{displayName:f.get('displayName'),avatarUrl:f.get('avatarUrl'),socials,feeds:String(f.get('feeds')||'').split(/\r?\n/).map(v=>v.trim()).filter(Boolean)});redirect(res,'/publisher');return true}
+    if(u.pathname==='/publisher/profile'){const socials={};for(const k of ['website','instagram','facebook','x','youtube','tiktok','linkedin','threads','bluesky','twitch','snapchat'])socials[k]=f.get(k)||'';socials.other=String(f.get('otherSocials')||'').split(/\r?\n/).map(v=>v.trim()).filter(Boolean);service.updateProfile(subject(user.id),{displayName:f.get('displayName'),avatarUrl:f.get('avatarUrl'),socials,feeds:String(f.get('feeds')||'').split(/\r?\n/).map(v=>v.trim()).filter(Boolean)});redirect(res,'/publisher?saved=1');return true}
    }
    if(req.method==='GET'&&u.pathname==='/publisher'){
-    const socials=JSON.parse(account.socials_json),feeds=JSON.parse(account.feeds_json);const fields=['website','instagram','facebook','x','youtube','tiktok','linkedin','threads','bluesky','twitch','snapchat'].map(k=>`<label>${escape(k)} <input name="${escape(k)}" type="url" value="${escape(socials[k]||'')}"></label><br>`).join('');
-    send(res,200,page('Publisher account',`<p>Signed in as ${escape(user.email)}</p><p>Subscription and automated feed imports are coming soon.</p><h2>Publication profile</h2><form method="post" action="/publisher/profile">${hidden(user)}<label>Publication name <input name="displayName" value="${escape(account.display_name)}" required maxlength="100"></label><br><label>Profile image HTTPS URL <input type="url" name="avatarUrl" value="${escape(account.avatar_url)}"></label><br>${fields}<label>Other social URLs (one per line)<br><textarea name="otherSocials">${escape((socials.other||[]).join('\n'))}</textarea></label><br><label>Article feed URLs (one per line)<br><textarea name="feeds">${escape(feeds.join('\n'))}</textarea></label><br><button>Save profile</button></form><form method="post" action="/publisher/logout">${hidden(user)}<button>Sign out</button></form>`));return true;
+    send(res,200,publisherAccountPage({user,account,saved:u.searchParams.get('saved')==='1'}));return true;
    }
    send(res,404,page('Not found','<p>Page not found.</p>'));return true;
   }catch(e){console.error('Publisher request failed:',e.message);send(res,400,page('Unable to continue','<p>Please check your information and try again.</p><p><a href="/publisher">Return to publisher account</a></p>'));return true}
