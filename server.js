@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createLocalPublisherHandler } from './publisher-local.js';
 import { createPublisherAuthHandler, createSesMailer } from './publisher-auth.js';
 import { isTestStripeKey } from './publisher-service.js';
-import { importPublisherFeeds } from './publisher-feed-worker.js';
+import { importPublisherFeeds, reconcilePublisherSubscriptions, verifyActivePublisherSubscription } from './publisher-feed-worker.js';
 import Stripe from 'stripe';
 import {publisherSignupPage} from './publisher-signup.js';
 
@@ -95,11 +95,21 @@ export function createApp(databasePath=dbPath, {publisherHandler=null}={}) {
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
  let port=Number(process.env.PORT||3000),publisherHandler=null,publisherTimer=null,working=false;
  if(process.env.PUBLISHER_AUTH_ENABLED==='1' && process.env.PUBLISHER_PREVIEW==='1')throw Error('Publisher auth and local preview cannot both be enabled');
+ if(process.env.PUBLISHER_STRIPE_TEST_ENABLED==='1' && process.env.PUBLISHER_AUTH_ENABLED!=='1')throw Error('Test billing requires publisher auth');
+ if(process.env.PUBLISHER_FEED_IMPORT_ENABLED==='1' && process.env.PUBLISHER_STRIPE_TEST_ENABLED!=='1')throw Error('Feed imports require test billing');
  if(process.env.PUBLISHER_AUTH_ENABLED==='1') {
   const databasePath=process.env.PUBLISHER_DB_PATH||path.join(root,'data','publishers.sqlite3');
   const baseUrl=process.env.PUBLISHER_BASE_URL;
   if(!baseUrl)throw Error('PUBLISHER_BASE_URL is required');
-  publisherHandler=createPublisherAuthHandler({databasePath,baseUrl,sendEmail:createSesMailer({region:process.env.AWS_REGION||'us-west-2',from:process.env.PUBLISHER_EMAIL_FROM||'hello@scoopbwire.com'})});
+  const stripeEnabled=process.env.PUBLISHER_STRIPE_TEST_ENABLED==='1',importEnabled=process.env.PUBLISHER_FEED_IMPORT_ENABLED==='1';
+  const stripeSecret=process.env.STRIPE_TEST_SECRET_KEY,webhookSecret=process.env.STRIPE_TEST_WEBHOOK_SECRET;
+  if(stripeEnabled && (!isTestStripeKey(stripeSecret)||!/^whsec_/.test(webhookSecret||'')))throw Error('Test billing requires STRIPE_TEST_SECRET_KEY and STRIPE_TEST_WEBHOOK_SECRET');
+  publisherHandler=createPublisherAuthHandler({databasePath,baseUrl,sendEmail:createSesMailer({region:process.env.AWS_REGION||'us-west-2',from:process.env.PUBLISHER_EMAIL_FROM||'hello@scoopbwire.com'}),billing:stripeEnabled?{stripeSecret,webhookSecret}:null,feedImportsEnabled:importEnabled});
+  if(importEnabled){
+   const stripe=new Stripe(stripeSecret);
+   const poll=async()=>{if(working)return;working=true;try{const reconciled=await reconcilePublisherSubscriptions(databasePath,{stripeClient:stripe});const imported=await importPublisherFeeds(databasePath,{isSubscriptionActive:account=>verifyActivePublisherSubscription(stripe,account)});console.info(`Publisher feed cycle: ${imported.imported} imported, ${reconciled.failed+imported.failed} checks or feeds failed`)}catch(err){console.error('Publisher feed cycle failed:',err.message)}finally{working=false}};
+   void poll();publisherTimer=setInterval(poll,15*60*1000);publisherTimer.unref();
+  }
  }
  if(process.env.PUBLISHER_PREVIEW==='1') {
   const stripeSecret=process.env.STRIPE_TEST_SECRET_KEY,webhookSecret=process.env.STRIPE_TEST_WEBHOOK_SECRET;
